@@ -5,55 +5,55 @@ import { $, logger, notify, updateSyncBadge } from './utils.js';
 import { sb, inventory, cart } from './config.js';
 import { OfflineManager } from './offline-manager.js';
 import { renderCart, agregarAlCarrito, setCalcularPrecios } from './cart.js';
+import { calcPrices } from './pricing.js';
 
 // Registrar calcularPrecios en cart.js para que editCartItem pueda usarla
 // sin crear un ciclo de imports (cart.js no importa products.js).
 setCalcularPrecios(calcularPrecios);
 
+const PAGE = 1000;                       // Supabase devuelve como máximo 1000 filas por consulta
+const isTemp = (id) => String(id).startsWith('temp_');
+const byName = (a, b) => String(a.name).localeCompare(String(b.name));
+
 // ============================================
 // CARGAR INVENTARIO
 // ============================================
 
-export async function cargarInventario() {
-    logger.info('Cargando inventario...');
+/** Descarga TODO el inventario paginando (antes se cortaba en 1000 filas).
+ *  strict=true: lanza el error en vez de tragárselo (para que los reintentos funcionen). */
+export async function cargarInventario(strict = false) {
     const currentData = [...inventory];
 
     try {
-        if (!sb) throw new Error('Cliente Supabase no disponible');
-
-        const { data, error } = await sb
-            .from('products')
-            .select('*')
-            .order('name');
-
-        if (error) throw new Error('Error de Supabase: ' + error.message);
-        if (!data || !Array.isArray(data)) throw new Error('Respuesta inválida del servidor');
-
-        if (data.length === 0) {
-            logger.warn('Servidor devolvió 0 productos');
-            if (currentData.length > 0) {
-                logger.success(`Manteniendo datos actuales: ${currentData.length} productos`);
-                return currentData;
-            }
+        const all = [];
+        for (let from = 0; ; from += PAGE) {
+            const { data, error } = await sb.from('products').select('*').order('name').range(from, from + PAGE - 1);
+            if (error) throw new Error('Error de Supabase: ' + error.message);
+            if (!Array.isArray(data)) throw new Error('Respuesta inválida del servidor');
+            all.push(...data);
+            if (data.length < PAGE) break;
         }
 
-        // Mutar en sitio — nunca reasignar el binding importado
+        if (all.length === 0 && currentData.length > 0) {
+            logger.warn('Servidor devolvió 0 productos; se mantienen los actuales');
+            return currentData;
+        }
+
+        // Los productos creados offline que aún no se sincronizaron NO existen en el
+        // servidor: hay que conservarlos o desaparecen del buscador antes de sincronizar.
+        const pendingLocal = currentData.filter(p => isTemp(p.id));
+        const merged = [...all, ...pendingLocal].sort(byName);
+
         inventory.length = 0;
-        inventory.push(...data);
-        logger.success(`Inventario actualizado: ${data.length} productos`);
+        inventory.push(...merged);
 
-        OfflineManager.saveInventory(data);
+        OfflineManager.saveInventory(merged);
         OfflineManager.updateLastSync();
-
-        return data;
+        return merged;
 
     } catch (error) {
         logger.error('Error en cargarInventario: ' + error.message);
-        if (currentData.length > 0) {
-            logger.success(`Manteniendo datos actuales: ${currentData.length} productos`);
-        } else {
-            logger.warn('No hay datos en memoria ni se pudieron cargar nuevos');
-        }
+        if (strict) throw error;
         return currentData;
     }
 }
@@ -62,16 +62,18 @@ export async function cargarInventario() {
 // BÚSQUEDA DE PRODUCTOS
 // ============================================
 
+const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
 let searchTimeout = null;
 
 export function renderProductSearch() {
-    const findInput   = $('find');
-    const resultsDiv  = $('productSearchResults');
+    const findInput  = $('find');
+    const resultsDiv = $('productSearchResults');
     if (!findInput || !resultsDiv) return;
 
-    const searchTerm = findInput.value.toLowerCase().trim();
+    const tokens = norm(findInput.value).split(/\s+/).filter(Boolean);
 
-    if (!searchTerm) {
+    if (tokens.length === 0) {
         resultsDiv.style.display = 'none';
         resultsDiv.innerHTML     = '';
         return;
@@ -79,10 +81,11 @@ export function renderProductSearch() {
 
     clearTimeout(searchTimeout);
     searchTimeout = setTimeout(() => {
-        const filtered = inventory.filter(p =>
-            p.name.toLowerCase().includes(searchTerm) ||
-            (p.barcode && p.barcode.includes(searchTerm))
-        );
+        // Sin tildes/mayúsculas y por palabras sueltas en cualquier orden ("coca 400")
+        const filtered = inventory.filter(p => {
+            const hay = norm(p.name) + ' ' + String(p.barcode ?? '');
+            return tokens.every(t => hay.includes(t));
+        });
 
         if (filtered.length === 0) {
             resultsDiv.style.display = 'none';
@@ -92,31 +95,29 @@ export function renderProductSearch() {
         resultsDiv.style.display = 'block';
         resultsDiv.innerHTML     = '';
 
-        filtered.slice(0, 5).forEach(p => {
+        filtered.slice(0, 8).forEach(p => {
             const div = document.createElement('div');
-            div.style.cssText = 'padding:12px;border-bottom:1px solid #e2e8f0;cursor:pointer;transition:background 0.2s';
-            div.onmouseover = () => div.style.background = '#f8fafc';
-            div.onmouseout  = () => div.style.background = 'white';
+            div.className = 'search-item';
             div.onclick = () => {
                 agregarAlCarrito(p.id);
                 findInput.value          = '';
                 resultsDiv.style.display = 'none';
+                findInput.focus();      // listo para el siguiente producto
             };
 
-            const tempBadge = p.is_temp
-                ? ' <span style="background:#f59e0b;color:white;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:bold">OFFLINE</span>'
-                : '';
+            const tempBadge = isTemp(p.id) ? ' <span class="badge-offline">OFFLINE</span>' : '';
+            const price = Number(p.sale_price || 0).toLocaleString('es-CO');
 
             div.innerHTML = `
-                <div style="font-weight:600;margin-bottom:3px">${p.name}${tempBadge}</div>
-                <div style="font-size:12px;color:#64748b">
-                    Stock: ${p.quantity} | Precio: $${p.sale_price.toLocaleString('es-CO')}
-                    ${p.has_iva ? ' <span style="color:var(--orange);font-weight:600">+IVA</span>' : ''}
+                <div class="search-item-name">${p.name ?? 'Sin nombre'}${tempBadge}</div>
+                <div class="search-item-meta">
+                    Stock: ${p.quantity ?? 0} | Precio: $${price}
+                    ${p.has_iva ? ' <span class="tag-iva">+IVA</span>' : ''}
                 </div>
             `;
             resultsDiv.appendChild(div);
         });
-    }, 200);
+    }, 120);
 }
 
 // ============================================
@@ -124,13 +125,8 @@ export function renderProductSearch() {
 // ============================================
 
 export function openProductModal() {
-    logger.info('Abriendo modal de producto...');
     const modal = $('productModal');
-    if (!modal) {
-        logger.error('Modal productModal no encontrado');
-        notify('Error: Modal no encontrado', 'error');
-        return;
-    }
+    if (!modal) { notify('Error: Modal no encontrado', 'error'); return; }
 
     limpiarModalProducto();
     modal.dataset.editIndex = '';
@@ -140,27 +136,17 @@ export function openProductModal() {
 
     modal.classList.add('active');
     setTimeout(() => { const n = $('newProductName'); if (n) n.focus(); }, 100);
-    logger.success('Modal abierto');
 }
 
 export function limpiarModalProducto() {
-    const fields = {
-        'newProductName': '', 'newProductBarcode': '', 'totalFacturado': '',
-        'cantidadRecibida': '', 'ivaRate': '', 'extraTaxRate': '', 'utilidadRate': ''
-    };
-    Object.keys(fields).forEach(id => { const el = $(id); if (el) el.value = fields[id]; });
+    ['newProductName', 'newProductBarcode', 'totalFacturado', 'cantidadRecibida',
+     'ivaRate', 'extraTaxRate', 'utilidadRate'].forEach(id => { const el = $(id); if (el) el.value = ''; });
 
-    const results = {
-        'costoUnitario': '$0', 'totalImpuestos': '$0', 'costoConImpuestos': '$0',
-        'utilidadUnidad': '$0', 'precioVentaFinal': '$0', 'resumenCosto': '$0', 'resumenVenta': '$0'
-    };
-    Object.keys(results).forEach(id => { const el = $(id); if (el) el.textContent = results[id]; });
-
-    logger.info('Modal limpiado');
+    ['costoUnitario', 'totalImpuestos', 'costoConImpuestos', 'utilidadUnidad',
+     'precioVentaFinal', 'resumenCosto', 'resumenVenta'].forEach(id => { const el = $(id); if (el) el.textContent = '$0'; });
 }
 
 export function closeProductModal() {
-    logger.info('Cerrando modal...');
     const modal = $('productModal');
     if (!modal) return;
 
@@ -168,188 +154,165 @@ export function closeProductModal() {
     modal.dataset.editIndex = '';
     limpiarModalProducto();
 
-
     const modalTitle = modal.querySelector('h3');
     if (modalTitle) modalTitle.textContent = '💰 Calculadora de Precios';
-
-    logger.success('Modal cerrado');
 }
 
 // ============================================
 // CALCULADORA DE PRECIOS
 // ============================================
 
+function readCalcInputs() {
+    return {
+        totalFacturado: parseFloat($('totalFacturado')?.value)   || 0,
+        cantidad:       parseFloat($('cantidadRecibida')?.value) || 0,
+        ivaRate:        parseFloat($('ivaRate')?.value)          || 0,
+        extraTaxRate:   parseFloat($('extraTaxRate')?.value)     || 0,
+        utilidadRate:   parseFloat($('utilidadRate')?.value)     || 0
+    };
+}
+
 export function calcularPrecios() {
-    const totalFacturado = parseFloat($('totalFacturado')?.value)  || 0;
-    const cantidad       = parseFloat($('cantidadRecibida')?.value) || 0;
-    const ivaRate        = parseFloat($('ivaRate')?.value)         || 0;
-    const extraTaxRate   = parseFloat($('extraTaxRate')?.value)    || 0;
-    const utilidadRate   = parseFloat($('utilidadRate')?.value)    || 0;
-
-    const costoUnitario       = cantidad > 0 ? totalFacturado / cantidad : 0;
-    const ivaUnidad           = costoUnitario * (ivaRate / 100);
-    const extraTaxUnidad      = costoUnitario * (extraTaxRate / 100);
-    const totalImpuestosUnidad = ivaUnidad + extraTaxUnidad;
-    const costoConImpuestos   = costoUnitario + totalImpuestosUnidad;
-    const utilidadUnidad      = costoConImpuestos * (utilidadRate / 100);
-    const precioVentaCalculado = costoConImpuestos + utilidadUnidad;
-    const precioVentaFinal    = Math.round(precioVentaCalculado / 100) * 100;
-
+    const r = calcPrices(readCalcInputs());
+    const money = (n) => `$${Math.round(n).toLocaleString('es-CO')}`;
     const set = (id, val) => { const el = $(id); if (el) el.textContent = val; };
-    set('costoUnitario',    `$${Math.round(costoUnitario).toLocaleString('es-CO')}`);
-    set('totalImpuestos',   `$${Math.round(totalImpuestosUnidad).toLocaleString('es-CO')}`);
-    set('costoConImpuestos',`$${Math.round(costoConImpuestos).toLocaleString('es-CO')}`);
-    set('utilidadUnidad',   `$${Math.round(utilidadUnidad).toLocaleString('es-CO')}`);
-    set('precioVentaFinal', `$${precioVentaFinal.toLocaleString('es-CO')}`);
-    set('resumenCosto',     `$${Math.round(costoUnitario).toLocaleString('es-CO')}`);
-    set('resumenVenta',     `$${precioVentaFinal.toLocaleString('es-CO')}`);
+
+    set('costoUnitario',     money(r.costoUnitario));
+    set('totalImpuestos',    money(r.totalImpuestosUnidad));
+    set('costoConImpuestos', money(r.costoConImpuestos));
+    set('utilidadUnidad',    money(r.utilidadUnidad));
+    set('precioVentaFinal',  money(r.precioVentaFinal));
+    set('resumenCosto',      money(r.costoUnitario));
+    set('resumenVenta',      money(r.precioVentaFinal));
 }
 
 // ============================================
 // CREAR / EDITAR PRODUCTO
 // ============================================
 
-export async function crearProducto() {
-    logger.info('Iniciando creación/edición de producto...');
+function barcodeTaken(barcode, exceptId) {
+    return !!barcode && inventory.some(p => p.barcode && String(p.barcode) === barcode && p.id !== exceptId);
+}
 
-    const nameInput     = $('newProductName');
-    const barcodeInput  = $('newProductBarcode');
-    const totalInput    = $('totalFacturado');
-    const cantidadInput = $('cantidadRecibida');
-    const ivaInput      = $('ivaRate');
-    const extraTaxInput = $('extraTaxRate');
-    const utilidadInput = $('utilidadRate');
-    const modal         = $('productModal');
-
-    if (!nameInput || !modal) {
-        logger.error('Elementos del formulario no encontrados');
-        notify('Error: Formulario no encontrado', 'error');
-        return;
+/** Actualiza el producto temporal también en la cola de sincronización. */
+function updatePendingProduct(tempId, fields) {
+    const key = OfflineManager.KEYS.PENDING_PRODUCTS;
+    const pending = JSON.parse(localStorage.getItem(key) || '[]');
+    const entry = pending.find(p => p.tempId === tempId);
+    if (entry) {
+        Object.assign(entry.product, fields);
+        localStorage.setItem(key, JSON.stringify(pending));
     }
+}
 
-    const name          = nameInput.value.trim();
-    const barcode       = barcodeInput?.value.trim() || '';
-    const totalFacturado = parseFloat(totalInput?.value)    || 0;
-    const cantidad      = parseFloat(cantidadInput?.value)  || 0;
-    const ivaRate       = parseFloat(ivaInput?.value)       || 0;
-    const extraTaxRate  = parseFloat(extraTaxInput?.value)  || 0;
-    const utilidadRate  = parseFloat(utilidadInput?.value)  || 0;
-    const editIndex     = modal.dataset.editIndex;
+export async function crearProducto() {
+    const nameInput = $('newProductName');
+    const modal     = $('productModal');
+    if (!nameInput || !modal) { notify('Error: Formulario no encontrado', 'error'); return; }
 
-    if (!name)                          { notify('El nombre es obligatorio', 'error'); nameInput.focus(); return; }
-    if (totalFacturado <= 0 || cantidad <= 0) { notify('Debes ingresar el total facturado y la cantidad', 'error'); return; }
-    if (utilidadRate <= 0)              { notify('Debes definir un porcentaje de utilidad', 'error'); return; }
+    const name      = nameInput.value.trim();
+    const barcode   = $('newProductBarcode')?.value.trim() || '';
+    const inputs    = readCalcInputs();
+    const editIndex = modal.dataset.editIndex;
+    const isEdit    = editIndex !== '' && editIndex !== undefined && editIndex !== null;
 
-    const costoUnitario       = totalFacturado / cantidad;
-    const ivaUnidad           = costoUnitario * (ivaRate / 100);
-    const extraTaxUnidad      = costoUnitario * (extraTaxRate / 100);
-    const totalImpuestosUnidad = ivaUnidad + extraTaxUnidad;
-    const costoConImpuestos   = costoUnitario + totalImpuestosUnidad;
-    const utilidadUnidad      = costoConImpuestos * (utilidadRate / 100);
-    const precioVentaFinal    = Math.round((costoConImpuestos + utilidadUnidad) / 100) * 100;
+    if (!name)                                         { notify('El nombre es obligatorio', 'error'); nameInput.focus(); return; }
+    if (inputs.totalFacturado <= 0 || inputs.cantidad <= 0) { notify('Debes ingresar el total facturado y la cantidad', 'error'); return; }
+    if (!isEdit && inputs.utilidadRate <= 0)           { notify('Debes definir un porcentaje de utilidad', 'error'); return; }
+
+    const r             = calcPrices(inputs);
+    const purchasePrice = Math.round(r.costoUnitario);
+    const salePrice     = r.precioVentaFinal;
 
     const hasConnection = await OfflineManager.checkConnection();
 
     try {
         // ── EDICIÓN DE ÍTEM EN CARRITO ───────────────────────────────────
-        if (editIndex !== '' && editIndex !== undefined && editIndex !== null) {
-            const idx = parseInt(editIndex);
-            if (!isNaN(idx) && cart[idx]) {
-                logger.info('Editando producto en carrito...');
+        const idx = parseInt(editIndex);
+        if (isEdit && !isNaN(idx) && cart[idx]) {
+            const item      = cart[idx];
+            const productId = item.productId;
 
-                cart[idx].name          = name;
-                cart[idx].purchasePrice = Math.round(costoUnitario);
-                cart[idx].salePrice     = precioVentaFinal;
-                cart[idx].ivaRate       = ivaRate;
-                cart[idx].extraTaxRate  = extraTaxRate;
-                cart[idx].utilidadRate  = utilidadRate;
+            if (barcodeTaken(barcode, productId)) { notify('Ese código de barras ya pertenece a otro producto', 'error'); return; }
 
-                if (hasConnection) {
-                    const productId  = cart[idx].productId;
-                    const updateData = { name, purchase_price: Math.round(costoUnitario), sale_price: precioVentaFinal, has_iva: ivaRate > 0 };
-                    if (barcode) updateData.barcode = barcode;
+            item.name          = name;
+            item.purchasePrice = purchasePrice;
+            item.salePrice     = salePrice;
+            item.hasIva        = inputs.ivaRate > 0;
+            item.ivaRate       = inputs.ivaRate;
+            item.extraTaxRate  = inputs.extraTaxRate;
+            item.utilidadRate  = inputs.utilidadRate;
 
-                    const { error: updateError } = await sb.from('products').update(updateData).eq('id', productId);
+            const fields = { name, purchase_price: purchasePrice, sale_price: salePrice, has_iva: inputs.ivaRate > 0 };
+            if (barcode) fields.barcode = barcode;
+            const inInventory = inventory.find(p => p.id === productId);
 
-                    if (updateError) {
-                        logger.error('Error actualizando en BD: ' + updateError.message);
-                        notify('⚠️ Actualizado en carrito pero error en base de datos', 'error');
-                    } else {
-                        const productInInventory = inventory.find(p => p.id === productId);
-                        if (productInInventory) {
-                            productInInventory.name           = name;
-                            productInInventory.purchase_price = Math.round(costoUnitario);
-                            productInInventory.sale_price     = precioVentaFinal;
-                            productInInventory.has_iva        = ivaRate > 0;
-                            if (barcode) productInInventory.barcode = barcode;
-                        }
-                        OfflineManager.saveInventory([...inventory]);
-                        notify('✅ Producto actualizado exitosamente');
-                    }
+            if (isTemp(productId)) {
+                // Producto creado offline: se corrige en inventario local y en la cola de sync
+                if (inInventory) Object.assign(inInventory, fields);
+                updatePendingProduct(productId, fields);
+                OfflineManager.saveInventory([...inventory]);
+                notify('✅ Producto actualizado (pendiente de sincronizar)');
+            } else if (hasConnection) {
+                const { error: updateError } = await sb.from('products').update(fields).eq('id', productId);
+                if (updateError) {
+                    logger.error('Error actualizando en BD: ' + updateError.message);
+                    notify('⚠️ Actualizado en el carrito, pero la base de datos rechazó el cambio', 'error');
                 } else {
-                    notify('🔴 Cambios guardados localmente (sin conexión)', 'success');
+                    if (inInventory) Object.assign(inInventory, fields);
+                    OfflineManager.saveInventory([...inventory]);
+                    notify('✅ Producto actualizado exitosamente');
                 }
-
-                renderCart();
-                closeProductModal();
-                return;
+            } else {
+                notify('🔴 Sin conexión: el cambio vale solo para esta recepción; el producto no se modificó', 'error');
             }
+
+            renderCart();
+            closeProductModal();
+            return;
         }
 
         // ── CREAR NUEVO PRODUCTO ─────────────────────────────────────────
-        logger.info('Creando nuevo producto...');
+        if (barcodeTaken(barcode, null)) { notify('Ese código de barras ya pertenece a otro producto', 'error'); return; }
 
-        const newProduct = {
-            name,
-            purchase_price: Math.round(costoUnitario),
-            sale_price:     precioVentaFinal,
-            quantity:       0,
-            has_iva:        ivaRate > 0
-        };
+        const newProduct = { name, purchase_price: purchasePrice, sale_price: salePrice, quantity: 0, has_iva: inputs.ivaRate > 0 };
         if (barcode) newProduct.barcode = barcode;
 
+        let created;
         if (hasConnection) {
-            logger.info('Creando producto ONLINE...');
-
             const { data, error } = await sb.from('products').insert(newProduct).select().single();
             if (error) throw error;
-
+            created = data;
             notify('✅ Producto creado exitosamente');
-
-            inventory.push(data);
-            inventory.sort((a, b) => a.name.localeCompare(b.name));
-            OfflineManager.saveInventory([...inventory]);
             OfflineManager.updateLastSync();
-
-            closeProductModal();
-            if (confirm('¿Deseas agregar este producto al carrito?')) agregarAlCarrito(data.id);
-
         } else {
-            logger.info('Creando producto OFFLINE...');
+            const tempId = 'temp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 11);
+            created = { ...newProduct, id: tempId, is_temp: true, created_offline: true, pending_sync: true };
 
-            const tempId = 'temp_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
-            const localProduct = { ...newProduct, id: tempId, is_temp: true, created_offline: true, pending_sync: true };
+            const pending = JSON.parse(localStorage.getItem('searys_pending_products') || '[]');
+            pending.push({ tempId, product: newProduct, timestamp: new Date().toISOString() });
+            localStorage.setItem('searys_pending_products', JSON.stringify(pending));
 
-            inventory.push(localProduct);
-            inventory.sort((a, b) => a.name.localeCompare(b.name));
-            OfflineManager.saveInventory([...inventory]);
-
-            const pendingProducts = JSON.parse(localStorage.getItem('searys_pending_products') || '[]');
-            pendingProducts.push({ tempId, product: newProduct, timestamp: new Date().toISOString() });
-            localStorage.setItem('searys_pending_products', JSON.stringify(pendingProducts));
-
-            logger.success('Producto guardado en cola de sincronización');
             updateSyncBadge();
             notify('🔴 Producto creado localmente (pendiente de sincronizar)', 'success');
+        }
 
-            closeProductModal();
-            if (confirm('¿Deseas agregar este producto al carrito?')) agregarAlCarrito(tempId);
+        inventory.push(created);
+        inventory.sort(byName);
+        OfflineManager.saveInventory([...inventory]);
+
+        closeProductModal();
+        if (confirm('¿Deseas agregar este producto al carrito?')) {
+            agregarAlCarrito(created.id);
+            // conservar impuestos/utilidad calculados en la ficha
+            const line = cart.find(i => i.productId === created.id);
+            if (line) Object.assign(line, { hasIva: inputs.ivaRate > 0, ivaRate: inputs.ivaRate,
+                                            extraTaxRate: inputs.extraTaxRate, utilidadRate: inputs.utilidadRate });
+            renderCart();
         }
 
     } catch (e) {
         logger.error('Error completo: ' + e.message);
-        notify('Error al crear producto: ' + e.message, 'error');
+        notify('Error al guardar producto: ' + e.message, 'error');
     }
 }
-
-logger.success('products.js cargado');

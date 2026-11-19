@@ -4,9 +4,8 @@
 // Este es el único punto de entrada. Importa todos los módulos,
 // inyecta las dependencias circulares resueltas y arranca la app.
 // ============================================
-import { $, logger, notify, updateSyncBadge, setupKeyboardDetection,
-         setOfflineManager, switchView } from './js/utils.js';
-import { initSupabase, inventory, suppliers, cart } from './js/config.js';
+import { $, logger, notify, updateSyncBadge, setOfflineManager, switchView, todayLocalISO } from './js/utils.js';
+import { inventory, suppliers, cart } from './js/config.js';
 import { OfflineManager } from './js/offline-manager.js';
 import { renderCart, updateCartAfterSync, vaciarCarrito, agregarAlCarrito } from './js/cart.js';
 import { cargarInventario, renderProductSearch,
@@ -17,6 +16,7 @@ import { cargarProveedores, openSupplierModal, closeSupplierModal,
 import { confirmarRecepcion } from './js/reception.js';
 import { cargarHistorial, refreshHistorial } from './js/history.js';
 import { showAdminPanel } from './js/admin-recepciones.js';
+import { restoreSession, saveSession, clearSession } from './js/session.js';
 
 // ── Inyección de dependencias ────────────────────────────────────────────────
 // utils.js no puede importar OfflineManager (ciclo), así que se lo pasamos
@@ -26,60 +26,14 @@ setOfflineManager(OfflineManager);
 // products.js ya llama setCalcularPrecios() al cargarse — no hace falta aquí.
 
 // ============================================
-// ESPERAR SUPABASE
-// ============================================
-
-function waitForSupabase() {
-    return new Promise((resolve) => {
-        if (typeof supabase !== 'undefined' && typeof sb !== 'undefined' && sb !== null) {
-            logger.success('Supabase ya disponible');
-            resolve(true);
-            return;
-        }
-
-        let attempts    = 0;
-        const maxAttempts = 100;
-
-        const checkInterval = setInterval(() => {
-            attempts++;
-
-            if (typeof supabase !== 'undefined') {
-                initSupabase();
-
-                // sb es el binding de config.js; lo leemos via import
-                import('./js/config.js').then(({ sb }) => {
-                    if (sb !== null) {
-                        clearInterval(checkInterval);
-                        logger.success(`Supabase inicializado después de ${attempts} intentos`);
-                        resolve(true);
-                    }
-                });
-            }
-
-            if (attempts >= maxAttempts) {
-                clearInterval(checkInterval);
-                logger.warn('Timeout esperando Supabase, continuando en modo offline');
-                resolve(false);
-            }
-        }, 50);
-    });
-}
-
-// ============================================
 // ESTADO DE CONEXIÓN
 // ============================================
 
 function updateConnectionStatus(online) {
     const indicator = $('connectionIndicator');
     if (!indicator) return;
-
-    if (online) {
-        indicator.innerHTML        = '🟢 Online';
-        indicator.style.background = '#10b981';
-    } else {
-        indicator.innerHTML        = '🔴 Offline';
-        indicator.style.background = '#ef4444';
-    }
+    indicator.textContent = online ? '🟢 Online' : '🔴 Offline';
+    indicator.classList.toggle('offline', !online);
 }
 
 // ============================================
@@ -95,14 +49,14 @@ async function loadDataFromServer(dataType = 'both') {
             logger.info(`Intento ${retries + 1}/${MAX_RETRIES} de cargar ${dataType}...`);
 
             if (dataType === 'suppliers' || dataType === 'both') {
-                const suppliersData = await cargarProveedores();
+                const suppliersData = await cargarProveedores(true);
                 if (suppliersData && suppliersData.length > 0) {
                     logger.success(`Proveedores cargados: ${suppliersData.length}`);
                 }
             }
 
             if (dataType === 'inventory' || dataType === 'both') {
-                const inventoryData = await cargarInventario();
+                const inventoryData = await cargarInventario(true);
                 if (inventoryData && inventoryData.length > 0) {
                     logger.success(`Inventario cargado: ${inventoryData.length}`);
                 }
@@ -178,9 +132,8 @@ async function syncWithProgressNotifications() {
                 }
             }
 
-            const supplierMapping = syncResult.supplierSync?.mapping || {};
-            const productMapping  = syncResult.productSync?.mapping  || {};
-            updateCartAfterSync(productMapping, supplierMapping);
+            const idMap = OfflineManager.getIdMap();   // incluye mapeos de intentos anteriores
+            updateCartAfterSync(idMap.products, idMap.suppliers);
 
             if (syncResult.productSync.errors.length > 0) {
                 message += `❌ ${syncResult.productSync.errors.length} productos con errores\n`;
@@ -242,20 +195,20 @@ function setupConnectionListener() {
                 return;
             }
 
-            try {
-                const success = await loadDataFromServer('both');
-                if (success) logger.success('Datos actualizados desde servidor');
-            } catch (error) {
-                logger.error('Error actualizando datos: ' + error.message);
-            }
-
             const stats = OfflineManager.getCacheStats();
             if (stats.pendingReceptions > 0 || stats.pendingProducts > 0 || stats.pendingSuppliers > 0) {
                 if (confirm(`📤 Conexión restaurada!\n\nTienes:\n• ${stats.pendingProducts} productos nuevos\n• ${stats.pendingSuppliers} proveedores nuevos\n• ${stats.pendingReceptions} recepciones pendientes\n\n¿Sincronizar ahora?`)) {
                     await syncWithProgressNotifications();
                 }
             } else {
-                notify('✅ Todo sincronizado', 'success');
+                notify('✅ Todo sincronizado');
+            }
+
+            // Refrescar DESPUÉS de sincronizar (la fusión protege los pendientes igualmente)
+            try {
+                await loadDataFromServer('both');
+            } catch (error) {
+                logger.error('Error actualizando datos: ' + error.message);
             }
         }, 2000);
     });
@@ -355,6 +308,7 @@ window.showCacheStats = function() {
 window.clearAllCache = function() {
     if (confirm('⚠️ ¿Estás seguro de limpiar toda la caché?\n\nEsto eliminará todos los datos locales y necesitarás conexión para volver a usarla.')) {
         OfflineManager.clearCache();
+        clearSession();
         inventory.length = 0;
         suppliers.length = 0;
         cart.length      = 0;
@@ -370,110 +324,55 @@ window.clearAllCache = function() {
 // ============================================
 
 async function startApp() {
-    logger.success('Iniciando SeArys Recepción v1.4 (Offline Ready)...');
+    logger.success('Iniciando SeArys Recepción...');
 
-    try {
-        renderCart();
-        logger.success('UI básica cargada');
-    } catch (error) {
-        logger.error('Error renderizando UI inicial: ' + error.message);
-    }
-
-    logger.info('Cargando datos desde caché...');
-
-    const cachedInventory = OfflineManager.loadInventory();
-    const cachedSuppliers = OfflineManager.loadSuppliers();
-
-    logger.info(`Caché: ${cachedInventory.length} productos, ${cachedSuppliers.length} proveedores`);
-
-    const tempProducts = cachedInventory.filter(p => String(p.id).startsWith('temp_'));
-    if (tempProducts.length > 0) {
-        logger.warn(`ADVERTENCIA: ${tempProducts.length} productos con IDs temporales`);
-    }
-
+    // 1) Caché local (inventario / proveedores)
     inventory.length = 0;
-    inventory.push(...cachedInventory);
+    inventory.push(...OfflineManager.loadInventory());
     suppliers.length = 0;
-    suppliers.push(...cachedSuppliers);
+    suppliers.push(...OfflineManager.loadSuppliers());
 
-    logger.info(`Arrays listos: inventory=${inventory.length}, suppliers=${suppliers.length}`);
+    // 2) Recepción en curso (carrito, proveedor, factura) — sobrevive a recargas
+    const restored = restoreSession();
+    const idMap = OfflineManager.getIdMap();
+    updateCartAfterSync(idMap.products, idMap.suppliers);   // por si algo se sincronizó entre tanto
+    renderCart();
+    if (restored) notify('♻️ Recepción en curso restaurada');
 
-    if (inventory.length > 0 || suppliers.length > 0) {
-        notify(`📦 Datos cargados: ${inventory.length} productos, ${suppliers.length} proveedores`, 'success');
-    }
+    $('invoiceNumber')?.addEventListener('input', saveSession);
 
-    const supabaseReady = await waitForSupabase();
-    logger.info('Supabase disponible: ' + supabaseReady);
+    const filterDate = $('filterDate');
+    if (filterDate) filterDate.value = todayLocalISO();     // fecha LOCAL, no UTC
 
-    await new Promise(resolve => setTimeout(resolve, 800));
-
+    // 3) Conexión
     const hasConnection = await OfflineManager.checkConnection(3);
     updateConnectionStatus(hasConnection);
-    logger.info('Conexión detectada: ' + hasConnection);
+    setupConnectionListener();
 
-    if (hasConnection && supabaseReady) {
-        logger.info('Modo ONLINE - Actualizando desde servidor...');
-
-        loadDataFromServer('both').then(success => {
-            if (success) {
-                logger.success('Datos actualizados desde servidor');
-                const findInput = $('find');
-                if (findInput && findInput.value.trim()) renderProductSearch();
-            } else {
-                logger.warn('No se pudo actualizar datos del servidor, usando caché');
-            }
-        }).catch(error => {
-            logger.error('Error cargando datos del servidor: ' + error.message);
-        });
-
+    if (hasConnection) {
+        // Orden importante: primero sincronizar lo pendiente, luego refrescar desde el servidor.
         const stats = OfflineManager.getCacheStats();
         if (stats.pendingReceptions > 0 || stats.pendingProducts > 0 || stats.pendingSuppliers > 0) {
-            logger.info(`Pendientes: ${stats.pendingProducts} productos, ${stats.pendingSuppliers} proveedores, ${stats.pendingReceptions} recepciones`);
-
             if (confirm(`📤 Tienes:\n• ${stats.pendingProducts} productos nuevos\n• ${stats.pendingSuppliers} proveedores nuevos\n• ${stats.pendingReceptions} recepciones pendientes\n\n¿Sincronizar ahora?`)) {
                 await syncWithProgressNotifications();
             } else {
-                notify('⏸️ Sincronización pospuesta. Pulsa el botón 🔄 cuando quieras sincronizar.', 'success');
+                notify('⏸️ Sincronización pospuesta. Usa el botón 🔄 cuando quieras.');
             }
         }
 
-    } else {
-        logger.info('Modo OFFLINE - Usando datos de caché...');
-
-        if (inventory.length === 0 && suppliers.length === 0) {
-            notify('⚠️ Sin datos en caché. Necesitas conexión inicial para descargar datos.', 'error');
+        const ok = await loadDataFromServer('both');
+        if (ok) {
+            if ($('find')?.value.trim()) renderProductSearch();
         } else {
-            const stats = OfflineManager.getCacheStats();
-            notify(`🔴 Modo offline: ${stats.inventoryCount} productos, ${stats.suppliersCount} proveedores`, 'success');
-
-            if (stats.pendingReceptions > 0 || stats.pendingProducts > 0 || stats.pendingSuppliers > 0) {
-                notify(`⚠️ ${stats.pendingProducts} productos, ${stats.pendingSuppliers} proveedores y ${stats.pendingReceptions} recepciones pendientes`, 'error');
-            }
+            notify('⚠️ No se pudo actualizar desde el servidor; usando datos locales', 'error');
         }
+    } else if (inventory.length === 0 && suppliers.length === 0) {
+        notify('⚠️ Sin datos en caché. Necesitas conexión inicial para descargar datos.', 'error');
+    } else {
+        notify(`🔴 Modo offline: ${inventory.length} productos, ${suppliers.length} proveedores`);
     }
 
     updateSyncBadge();
-
-    setTimeout(() => {
-        try {
-            const filterDate = $('filterDate');
-            if (filterDate) filterDate.valueAsDate = new Date();
-
-            setupKeyboardDetection();
-            setupConnectionListener();
-
-            logger.success('Configuraciones adicionales completadas');
-        } catch (error) {
-            logger.warn('Error en configuraciones: ' + error.message);
-        }
-    }, 100);
-
-    const finalStats = OfflineManager.getCacheStats();
-    logger.info('Estadísticas finales: ' + JSON.stringify(finalStats));
-    logger.info('Productos disponibles: ' + inventory.length);
-    logger.info('Proveedores disponibles: ' + suppliers.length);
-
-    logger.success('SeArys Recepción v1.4 - Carga completa');
 }
 
 // ============================================

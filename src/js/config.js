@@ -6,6 +6,7 @@
 // Otros módulos los importan y los mutan EN SITIO (push, splice, .length=0)
 // porque los bindings ES6 son de solo lectura — nunca hacer array = [].
 // ============================================
+import { createClient } from '@supabase/supabase-js';
 import { logger } from './utils.js';
 
 // ── Supabase ────────────────────────────────────────────────────────────────
@@ -13,21 +14,9 @@ import { logger } from './utils.js';
 export const SUPABASE_URL = 'https://megjcvscblwxikirqchw.supabase.co';
 export const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1lZ2pjdnNjYmx3eGlraXJxY2h3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjMzNDE4OTQsImV4cCI6MjA3ODkxNzg5NH0.Kd9ZdnUf5hF92B84vh3RUA00vsR5ohbFjHkqRp645QA';
 
-export let sb = null;
-
-export function initSupabase() {
-    if (typeof supabase !== 'undefined' && !sb) {
-        sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-        logger.success('Cliente Supabase inicializado');
-        return true;
-    }
-    return false;
-}
-
-// Auto-inicializar si la librería ya está disponible al cargar este módulo
-if (typeof supabase !== 'undefined') {
-    initSupabase();
-}
+// Cliente instalado desde npm (@supabase/supabase-js): ya no hace falta
+// esperar a un <script> global ni sondear con setInterval.
+export const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // ── Estado global compartido ─────────────────────────────────────────────────
 // Mutar siempre en sitio. Ejemplo correcto:
@@ -38,8 +27,6 @@ export let inventory        = [];
 export let suppliers        = [];
 export let cart             = [];
 export let currentSupplier  = null;
-export let currentTaxEdit   = null;
-export let historyPage      = 1;
 
 export const HISTORY_PAGE_SIZE = 10;
 
@@ -49,7 +36,4 @@ export const HISTORY_PAGE_SIZE = 10;
 // en lugar de reasignar el binding directamente.
 
 export function setCurrentSupplier(value)      { currentSupplier       = value; }
-export function setCurrentTaxEdit(value)        { currentTaxEdit        = value; }
-export function setHistoryPage(value)           { historyPage           = value; }
 
-logger.success('config.js cargado - Variables inicializadas');

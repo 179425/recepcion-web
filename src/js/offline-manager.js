@@ -11,6 +11,7 @@ export const OfflineManager = {
         PENDING_RECEPTIONS: 'searys_pending_receptions',
         PENDING_PRODUCTS: 'searys_pending_products',
         PENDING_SUPPLIERS: 'searys_pending_suppliers', // ✅ NUEVO
+        ID_MAP: 'searys_id_map', // mapeo temp_→id real, persistente (sobrevive a cierres durante la sync)
         LAST_SYNC: 'searys_last_sync',
         LAST_INVENTORY_UPDATE: 'searys_last_inventory_update',
         LAST_SUPPLIERS_UPDATE: 'searys_last_suppliers_update'
@@ -97,15 +98,20 @@ export const OfflineManager = {
         }
     },
 
+    /** Devuelve true si se guardó, 'duplicate' si ya existe esa factura de ese proveedor,
+     *  o 'error' si falló el almacenamiento (p. ej. cuota llena). */
     savePendingReception(reception) {
         try {
             const pending = this.loadPendingReceptions();
-            const receptionId = `reception_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+            const receptionId = `reception_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
 
-            const exists = pending.find(r => r.invoice_number === reception.invoice_number);
+            // Dos proveedores distintos pueden tener la misma numeración de factura.
+            const exists = pending.find(r =>
+                r.invoice_number === reception.invoice_number &&
+                String(r.supplier_id) === String(reception.supplier_id));
             if (exists) {
                 logger.warn(`Recepción duplicada: ${reception.invoice_number}`);
-                return false;
+                return 'duplicate';
             }
 
             pending.push({
@@ -118,14 +124,30 @@ export const OfflineManager = {
 
             localStorage.setItem(this.KEYS.PENDING_RECEPTIONS, JSON.stringify(pending));
             logger.success(`Recepción guardada: ${reception.invoice_number} (ID: ${receptionId})`);
-
             updateSyncBadge();
-
             return true;
         } catch (e) {
             logger.error('Error guardando recepción: ' + e.message);
-            return false;
+            return 'error';
         }
+    },
+
+    // ── Mapeo persistente de IDs temporales ──────────────────────────────
+    getIdMap() {
+        try {
+            const m = JSON.parse(localStorage.getItem(this.KEYS.ID_MAP) || '{}');
+            return { products: m.products || {}, suppliers: m.suppliers || {} };
+        } catch {
+            return { products: {}, suppliers: {} };
+        }
+    },
+
+    addToIdMap(kind, mapping) {
+        if (!mapping || Object.keys(mapping).length === 0) return;
+        const map = this.getIdMap();
+        Object.assign(map[kind], mapping);
+        try { localStorage.setItem(this.KEYS.ID_MAP, JSON.stringify(map)); }
+        catch (e) { logger.warn('No se pudo guardar el mapa de IDs: ' + e.message); }
     },
 
     loadPendingReceptions() {
@@ -331,6 +353,7 @@ export const OfflineManager = {
 
         // Actualizar proveedores locales con IDs reales
         if (Object.keys(idMapping).length > 0) {
+            this.addToIdMap('suppliers', idMapping);
             const suppliersData = this.loadSuppliers();
 
             suppliersData.forEach(supplier => {
@@ -437,6 +460,7 @@ export const OfflineManager = {
         }
 
         if (Object.keys(idMapping).length > 0) {
+            this.addToIdMap('products', idMapping);
             const inventoryData = this.loadInventory();
 
             inventoryData.forEach(product => {
@@ -525,7 +549,7 @@ export const OfflineManager = {
         const hasConnection = await this.checkConnection(2);
         if (!hasConnection) {
             logger.warn('Sin conexión');
-            return { success: false, synced: 0, errors: ['Sin conexión'] };
+            return { success: false, synced: 0, errors: [{ reception: '-', error: 'Sin conexión' }], supplierSync: null, productSync: null };
         }
 
         // PASO 1: Sincronizar proveedores
@@ -536,10 +560,11 @@ export const OfflineManager = {
         logger.info('Paso 2/3: Sincronizando productos...');
         const productSync = await this.syncPendingProducts();
 
-        // ✅ PASO 2.5: Actualizar IDs en recepciones pendientes
-        if (Object.keys(supplierSync.mapping).length > 0 || Object.keys(productSync.mapping).length > 0) {
-            logger.info('Paso 2.5: Actualizando IDs en recepciones pendientes...');
-            this.updateReceptionItems(supplierSync.mapping, productSync.mapping);
+        // PASO 2.5: aplicar el mapa persistido (incluye mapeos de intentos anteriores
+        // que quedaron a medias si la app se cerró durante la sincronización)
+        const idMap = this.getIdMap();
+        if (Object.keys(idMap.suppliers).length > 0 || Object.keys(idMap.products).length > 0) {
+            this.updateReceptionItems(idMap.suppliers, idMap.products);
         }
 
         // PASO 3: Sincronizar recepciones
@@ -591,7 +616,11 @@ export const OfflineManager = {
                     throw new Error('Formato de items inválido');
                 }
 
-                // ✅ Verificar que no haya IDs temporales sin mapear
+                if (String(reception.supplier_id).startsWith('temp_')) {
+                    throw new Error('El proveedor de esta recepción aún no está sincronizado.');
+                }
+
+                // Verificar que no haya IDs temporales sin mapear
                 let hasUnmappedIds = false;
                 items.forEach(item => {
                     if (String(item.product_id).startsWith('temp_')) {
@@ -632,11 +661,13 @@ export const OfflineManager = {
 
             } catch (e) {
                 logger.error(`Error sincronizando #${reception.invoice_number}: ${e.message}`);
-                this.incrementSyncAttempts(reception.id);
+                // Un fallo de red no es culpa de la recepción: no cuenta para el bloqueo (5 intentos).
+                const isNetworkError = /failed to fetch|network|timeout|abort|load failed/i.test(e.message);
+                if (!isNetworkError) this.incrementSyncAttempts(reception.id);
                 errors.push({
                     reception: reception.invoice_number,
                     error: e.message,
-                    attempts: (reception.syncAttempts || 0) + 1
+                    attempts: (reception.syncAttempts || 0) + (isNetworkError ? 0 : 1)
                 });
             }
         }

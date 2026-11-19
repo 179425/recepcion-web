@@ -53,9 +53,12 @@ html, body {
     align-items: center;
     justify-content: center;
     font-weight: bold;
-    color: #888;
+    color: #64748b;   /* contraste AA sobre blanco */
     font-size: 16px;
     cursor: pointer;
+    border: 0;
+    background: none;
+    font-family: inherit;
     transition: all 0.2s ease;
 }
 
@@ -162,11 +165,6 @@ input:focus {
     opacity: 1;
     pointer-events: auto;
     transform: translateY(0);
-}
-
-/* ✅ NUEVO: Ocultar cuando teclado está abierto */
-body.keyboard-open .cart-summary {
-    display: none !important;
 }
 
 #viewRecepcion .cart-summary {
@@ -497,14 +495,13 @@ body.keyboard-open .cart-summary {
     overflow-y: auto;
 }
 
-/* ✅ NUEVO: Fijar botón de guardar en modal largo */
-#productModal .modal-content > div:last-child {
+/* Botón "Guardar" siempre visible en el modal largo. (Antes el selector apuntaba al
+   contenedor completo: se volvía sticky y tapaba el título y la × de cerrar.) */
+#productModal .modal-save {
     position: sticky;
     bottom: 0;
-    background: white;
-    padding-top: var(--spacing-sm);
-    margin-top: var(--spacing-sm);
     z-index: 10;
+    box-shadow: 0 -12px 12px -4px #fff, 0 3px 8px rgba(0, 0, 0, 0.12);
 }
 
 /* ============================================
@@ -961,9 +958,6 @@ body.keyboard-open .cart-summary {
         backdrop-filter: none;
         padding: var(--spacing-lg);
     }
-    body.keyboard-open .cart-summary {
-        display: block !important;
-    }
     .cart-summary-actions {
         grid-template-columns: repeat(2, 1fr);
     }
@@ -977,12 +971,6 @@ body.keyboard-open .cart-summary {
     .action-btn:hover {
         filter: brightness(1.05);
         box-shadow: 0 5px 14px rgba(0, 0, 0, 0.18);
-    }
-
-    /* Botones flotantes a la izquierda para no tapar el panel de resumen */
-    body > div[style*="position: fixed"][style*="bottom"][style*="right: 10px"] {
-        right: auto !important;
-        left: 16px !important;
     }
 
     /* Historial centrado y con ancho cómodo */
@@ -1030,3 +1018,73 @@ body.keyboard-open .cart-summary {
         grid-template-columns: minmax(0, 1fr) 420px;
     }
 }
+
+
+/* ============================================
+   COMPONENTES (antes eran estilos en línea en index.html)
+   ============================================ */
+:focus-visible {
+    outline: 3px solid rgba(79, 70, 229, 0.55);
+    outline-offset: 2px;
+}
+
+.conn-indicator {
+    position: fixed; top: 10px; right: 16px; z-index: 9999;
+    padding: 6px 14px; border-radius: 20px;
+    background: #047857; color: #fff;           /* verde oscuro: contraste AA */
+    font-size: 12px; font-weight: 600;
+    box-shadow: 0 2px 8px rgba(0,0,0,.2);
+}
+.conn-indicator.offline { background: #b91c1c; }
+
+#msgBox {
+    position: fixed; top: 64px; left: 50%; z-index: 11000;
+    transform: translate(-50%, -12px);
+    background: #047857; color: #fff;
+    padding: 12px 24px; border-radius: 8px; font-weight: 600; text-align: center;
+    max-width: min(90vw, 560px);
+    box-shadow: 0 6px 20px rgba(0,0,0,.25);
+    opacity: 0; pointer-events: none;
+    transition: opacity .2s ease, transform .2s ease;
+}
+#msgBox.show  { opacity: 1; transform: translate(-50%, 0); }
+#msgBox.error { background: #b91c1c; }
+
+.fab-stack {
+    position: fixed; left: 16px; bottom: 16px; z-index: 999;
+    display: flex; flex-direction: column; gap: 10px;
+}
+.fab {
+    width: 50px; height: 50px; border-radius: 50%; border: none;
+    color: #fff; font-size: 20px; cursor: pointer; position: relative;
+    box-shadow: 0 4px 12px rgba(0,0,0,.25);
+    transition: transform .15s ease, filter .15s ease;
+}
+.fab:hover { transform: translateY(-2px); filter: brightness(1.07); }
+.fab-sync  { background: #10b981; }
+.fab-stats { background: #6366f1; }
+.fab-admin { background: linear-gradient(135deg, #f59e0b 0%, #f97316 100%); }
+
+.sync-badge {
+    position: absolute; top: -5px; right: -5px;
+    min-width: 22px; height: 22px; padding: 0 4px; border-radius: 11px;
+    background: #ef4444; color: #fff; font-size: 11px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    border: 2px solid #fff;
+}
+.sync-badge[data-kind="products"]  { background: #f59e0b; }
+.sync-badge[data-kind="suppliers"] { background: #8b5cf6; }
+
+.badge-offline {
+    background: #b45309; color: #fff; padding: 2px 6px; border-radius: 4px;
+    font-size: 10px; font-weight: 700; margin-left: 6px;
+}
+
+.search-item {
+    padding: 10px 14px; border-bottom: 1px solid #e2e8f0; cursor: pointer;
+    transition: background .15s;
+}
+.search-item:hover { background: #eef2ff; }
+.search-item-name { font-weight: 600; margin-bottom: 3px; }
+.search-item-meta { font-size: 13px; color: #475569; }
+.tag-iva { color: #c2410c; font-weight: 600; }

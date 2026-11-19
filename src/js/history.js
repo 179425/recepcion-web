@@ -56,7 +56,7 @@ const HistoryTemplates = {
                 <div class="hc-main" onclick="toggleProducts(${r.id})">
                     <div class="hc-left">
                         <div class="hc-invoice">#${r.invoice_number}</div>
-                        <div class="hc-date">${fecha}</div>
+                        <div class="hc-date">${fecha} · ${r.total_items ?? '—'} un.</div>
                     </div>
                     <div class="hc-right">
                         <div class="hc-supplier">${r.suppliers?.name || 'N/A'}</div>
@@ -99,13 +99,18 @@ const HistoryTemplates = {
 // CARGAR HISTORIAL
 // ============================================
 
+let requestSeq = 0;   // la última petición manda: cambiar el filtro mientras carga ya no se ignora
+
 export async function cargarHistorial(reset = false) {
     if (!HistoryModule.dom.container) HistoryModule.dom.init();
 
     const container = HistoryModule.dom.container;
     const date      = HistoryModule.dom.filterDate?.value;
 
-    if (HistoryModule.state.isLoading) return;
+    // "Cargar más" no se solapa; un reset (cambio de fecha) siempre se atiende.
+    if (!reset && HistoryModule.state.isLoading) return;
+
+    const seq = ++requestSeq;
     HistoryModule.state.isLoading = true;
 
     if (reset) {
@@ -124,47 +129,47 @@ export async function cargarHistorial(reset = false) {
             .range(offset, offset + HISTORY_PAGE_SIZE - 1);
 
         if (date) {
-            query = query
-                .gte('created_at', `${date}T00:00:00`)
-                .lte('created_at', `${date}T23:59:59`);
+            // El día se interpreta en hora LOCAL y se convierte a UTC. Antes se enviaba
+            // "YYYY-MM-DDT00:00:00" sin zona, que Supabase toma como UTC (en Colombia las
+            // recepciones de después de las 7 pm caían en el día siguiente).
+            const start = new Date(`${date}T00:00:00`);
+            const end   = new Date(start);
+            end.setDate(end.getDate() + 1);
+            query = query.gte('created_at', start.toISOString()).lt('created_at', end.toISOString());
         }
 
         const { data, error } = await query;
+        if (seq !== requestSeq) return;          // llegó una petición más nueva: descartar esta
         if (error) throw error;
 
         if (reset) container.innerHTML = '';
-
-        const oldBtn = container.querySelector('.h-load-more');
-        if (oldBtn) oldBtn.remove();
+        container.querySelector('.h-load-more')?.remove();
 
         if (!data || data.length === 0) {
-            if (HistoryModule.state.currentPage === 1) {
-                container.innerHTML = HistoryTemplates.empty();
-            }
+            if (HistoryModule.state.currentPage === 1) container.innerHTML = HistoryTemplates.empty();
             return;
         }
 
         const fragment = document.createDocumentFragment();
         const temp     = document.createElement('div');
-
         data.forEach(r => {
             temp.innerHTML = HistoryTemplates.compactCard(r);
             fragment.appendChild(temp.firstElementChild);
         });
-
         container.appendChild(fragment);
 
-        if (data.length === HISTORY_PAGE_SIZE) {
-            container.appendChild(HistoryTemplates.loadMoreButton());
-        }
+        if (data.length === HISTORY_PAGE_SIZE) container.appendChild(HistoryTemplates.loadMoreButton());
 
     } catch (error) {
+        if (seq !== requestSeq) return;
         logger.error('Error cargando historial: ' + error.message);
         if (HistoryModule.state.currentPage === 1) {
             container.innerHTML = HistoryTemplates.error();
+        } else {
+            HistoryModule.state.currentPage--;     // permitir reintentar "Cargar más"
         }
     } finally {
-        HistoryModule.state.isLoading = false;
+        if (seq === requestSeq) HistoryModule.state.isLoading = false;
     }
 }
 
@@ -216,13 +221,8 @@ export async function toggleProducts(receptionId) {
 // ============================================
 
 async function handleLoadMore() {
-    try {
-        HistoryModule.state.currentPage++;
-        await cargarHistorial(false);
-    } catch (error) {
-        logger.error('Error cargando más: ' + error.message);
-        HistoryModule.state.currentPage--;
-    }
+    HistoryModule.state.currentPage++;
+    await cargarHistorial(false);
 }
 
 export function refreshHistorial() {

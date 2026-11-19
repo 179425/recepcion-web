@@ -4,9 +4,54 @@
 import { $, logger, notify, vibrate, updateSyncBadge } from './utils.js';
 import { sb, cart, inventory, currentSupplier, setCurrentSupplier } from './config.js';
 import { OfflineManager } from './offline-manager.js';
-import { renderCart } from './cart.js';
+import { renderCart, updateCartAfterSync } from './cart.js';
 import { cargarInventario } from './products.js';
 import { cargarProveedores } from './suppliers.js';
+import { calcItemAmounts } from './pricing.js';
+import { clearSession } from './session.js';
+
+const isTemp = (id) => String(id).startsWith('temp_');
+
+function hasTempIds() {
+    return isTemp(currentSupplier?.id) || cart.some(item => isTemp(item.productId));
+}
+
+/** Construye la recepción a partir del carrito con los mismos importes que ve el usuario. */
+function buildReception(invoiceNum, supplier) {
+    const items = cart.map(item => {
+        const a = calcItemAmounts(item);
+        return {
+            product_id:     item.productId,
+            name:           item.name,
+            qty:            a.qty,
+            purchase_price: a.purchase,
+            sale_price:     Number(item.salePrice) || 0,
+            has_iva:        item.hasIva ?? a.ivaRate > 0,
+            iva_rate:       a.ivaRate,
+            extra_tax_rate: a.extraTaxRate,
+            profit_rate:    a.utilidadRate,
+            subtotal:       a.subtotal,
+            iva:            a.iva,
+            extra_tax:      a.extraTax,
+            profit:         a.profit,
+            total:          a.total
+        };
+    });
+
+    const sum = (key) => items.reduce((acc, i) => acc + i[key], 0);
+    return {
+        items,
+        reception: {
+            invoice_number: invoiceNum,
+            supplier_id:    supplier.id,
+            items:          JSON.stringify(items),
+            total_items:    sum('qty'),
+            subtotal:       sum('subtotal'),
+            total_iva:      sum('iva'),
+            total_amount:   sum('total')
+        }
+    };
+}
 
 // ============================================
 // CONFIRMAR RECEPCIÓN
@@ -14,148 +59,73 @@ import { cargarProveedores } from './suppliers.js';
 
 export async function confirmarRecepcion() {
     const invoiceInput = $('invoiceNumber');
+    const btn          = $('confirmBtn');
+    if (!invoiceInput) { notify('❌ Error: Campo de factura no encontrado', 'error'); return; }
 
-    if (!invoiceInput) {
-        notify('❌ Error: Campo de factura no encontrado', 'error');
-        return;
-    }
-
-    const invoiceNum   = invoiceInput.value.trim();
-    const currentSupp  = currentSupplier;
+    const invoiceNum  = invoiceInput.value.trim();
+    const currentSupp = currentSupplier;
 
     // ── Validaciones ─────────────────────────────────────────────────
-    if (!invoiceNum) { notify('Ingresa el número de factura', 'error'); invoiceInput.focus(); return; }
-    if (!currentSupp)  { notify('Selecciona un proveedor', 'error'); return; }
+    if (!invoiceNum)       { notify('Ingresa el número de factura', 'error'); invoiceInput.focus(); return; }
+    if (!currentSupp)      { notify('Selecciona un proveedor', 'error'); return; }
     if (cart.length === 0) { notify('El carrito está vacío', 'error'); return; }
 
-    // ── Verificar IDs temporales sin sincronizar ──────────────────────
-    const hasUnsyncedSupplier = String(currentSupp.id).startsWith('temp_');
-    const hasUnsyncedProducts = cart.some(item => String(item.productId).startsWith('temp_'));
-
-    if (hasUnsyncedSupplier || hasUnsyncedProducts) {
-        let warningMsg = '⚠️ ADVERTENCIA:\n\n';
-
-        if (hasUnsyncedSupplier) {
-            warningMsg += `• El proveedor "${currentSupp.name}" fue creado offline\n`;
-        }
-        if (hasUnsyncedProducts) {
-            const unsyncedNames = cart
-                .filter(item => String(item.productId).startsWith('temp_'))
-                .map(item => item.name);
-            warningMsg += `• ${unsyncedNames.length} producto(s) creado(s) offline:\n  - ${unsyncedNames.join('\n  - ')}\n`;
-        }
-
-        warningMsg += '\nEstos datos deben sincronizarse antes de confirmar la recepción.\n\n¿Deseas intentar sincronizar ahora?';
-
-        if (confirm(warningMsg)) {
-            const hasConnection = await OfflineManager.checkConnection(2);
-
-            if (!hasConnection) {
-                alert('❌ Sin conexión a internet.\n\nNo se puede sincronizar en este momento.\n\nPuedes:\n1. Conectarte a internet y sincronizar\n2. Continuar y la recepción se guardará localmente');
-                if (!confirm('¿Deseas guardar la recepción localmente (offline)?')) return;
-            } else {
-                notify('🔄 Sincronizando...', 'success');
-
-                try {
-                    const syncResult = await OfflineManager.syncPendingReceptions();
-
-                    if (syncResult.supplierSync?.synced > 0) {
-                        notify(`✅ ${syncResult.supplierSync.synced} proveedores sincronizados`, 'success');
-                    }
-                    if (syncResult.productSync?.synced > 0) {
-                        notify(`✅ ${syncResult.productSync.synced} productos sincronizados`, 'success');
-                    }
-
-                    await cargarInventario();
-                    await cargarProveedores();
-
-                    notify('✅ Sincronización completada. Puedes confirmar la recepción ahora.', 'success');
-                    return; // El usuario debe confirmar de nuevo con IDs reales
-
-                } catch (syncError) {
-                    logger.error('Error en sincronización: ' + syncError.message);
-                    alert('❌ Error al sincronizar:\n\n' + syncError.message + '\n\n¿Deseas guardar la recepción localmente?');
-                    if (!confirm('¿Guardar localmente?')) return;
-                }
-            }
-        } else {
-            return; // Usuario canceló
-        }
-    }
-
-    const btn = document.querySelector('.btn-confirm');
+    // Evita doble clic mientras hay diálogos/consultas en curso
+    if (btn?.disabled) return;
     if (btn) { btn.disabled = true; btn.textContent = 'PROCESANDO...'; }
 
     try {
-        logger.info('Preparando recepción: ' + invoiceNum);
+        // ── IDs temporales (proveedor/productos creados offline) ──────
+        if (hasTempIds()) {
+            const names = cart.filter(i => isTemp(i.productId)).map(i => i.name);
+            let msg = '⚠️ Hay datos creados sin conexión que aún no están en el servidor:\n\n';
+            if (isTemp(currentSupp.id)) msg += `• Proveedor "${currentSupp.name}"\n`;
+            if (names.length)           msg += `• ${names.length} producto(s):\n  - ${names.join('\n  - ')}\n`;
+            msg += '\n¿Sincronizar ahora para poder registrar la recepción?\n(Cancelar = guardar la recepción localmente)';
 
-        // ── Preparar items ────────────────────────────────────────────
-        const items = cart.map(item => {
-            const qty          = Number(item.qty)           || 0;
-            const pPrice       = Number(item.purchasePrice)  || 0;
-            const sPrice       = Number(item.salePrice)      || 0;
-            const ivaRate      = Number(item.ivaRate)        || 0;
-            const extraTaxRate = Number(item.extraTaxRate)   || 0;
-            const profitRate   = Number(item.profitRate)     || 0;
-            const subtotal     = pPrice * qty;
-            const iva          = subtotal * (ivaRate / 100);
-            const extraTax     = subtotal * (extraTaxRate / 100);
+            if (confirm(msg)) {
+                if (await OfflineManager.checkConnection(2)) {
+                    notify('🔄 Sincronizando...');
+                    try {
+                        await OfflineManager.syncPendingReceptions();
+                        // Aplicar al carrito y al proveedor actual los IDs reales (antes se
+                        // omitía y el carrito seguía con temp_, repitiendo este aviso siempre).
+                        const map = OfflineManager.getIdMap();
+                        updateCartAfterSync(map.products, map.suppliers);
+                        await cargarInventario();
+                        await cargarProveedores();
+                    } catch (syncError) {
+                        logger.error('Error en sincronización: ' + syncError.message);
+                        notify('❌ Error al sincronizar: ' + syncError.message, 'error');
+                        return;
+                    }
+                } else {
+                    notify('Sin conexión: la recepción se guardará localmente', 'error');
+                }
+            }
+            // Si sigue habiendo IDs temporales, se registra en modo local (cola de sincronización).
+        }
 
-            return {
-                product_id:     item.productId,
-                name:           item.name,
-                qty,
-                purchase_price: pPrice,
-                sale_price:     sPrice,
-                has_iva:        item.hasIva || false,
-                iva_rate:       ivaRate,
-                extra_tax_rate: extraTaxRate,
-                profit_rate:    profitRate,
-                subtotal,
-                iva,
-                extra_tax:      extraTax,
-                profit:         subtotal * (profitRate / 100),
-                total:          subtotal + iva + extraTax
-            };
-        });
+        const { items, reception } = buildReception(invoiceNum, currentSupp);
+        logger.info(`Totales: ${reception.total_items} items, $${reception.total_amount.toLocaleString()}`);
 
-        const totalSubtotal = items.reduce((sum, i) => sum + i.subtotal, 0);
-        const totalIVA      = items.reduce((sum, i) => sum + i.iva, 0);
-        const totalExtraTax = items.reduce((sum, i) => sum + i.extra_tax, 0);
-        const totalFactura  = totalSubtotal + totalIVA + totalExtraTax;
-        const totalItems    = items.reduce((sum, i) => sum + i.qty, 0);
+        // Con IDs temporales NO se puede llamar al servidor: forzar modo local.
+        const online = !hasTempIds() && await OfflineManager.checkConnection(2);
 
-        logger.info(`Totales: ${totalItems} items, $${totalFactura.toLocaleString()}`);
-
-        const reception = {
-            invoice_number: invoiceNum,
-            supplier_id:    currentSupp.id,
-            items:          JSON.stringify(items),
-            total_items:    totalItems,
-            subtotal:       totalSubtotal,
-            total_iva:      totalIVA,
-            total_amount:   totalFactura
-        };
-
-        const hasConnection = await OfflineManager.checkConnection(2);
-        logger.info('Conexión: ' + (hasConnection ? 'ONLINE' : 'OFFLINE'));
-
-        if (hasConnection) {
+        if (online) {
             // ── MODO ONLINE (RPC atómica) ──────────────────────────────
-            logger.info('Guardando recepción ONLINE vía complete_reception...');
-
             const { data: rpcData, error: rpcError } = await sb.rpc('complete_reception', {
-                p_invoice_number: invoiceNum,
-                p_supplier_id:    currentSupp.id,
+                p_invoice_number: reception.invoice_number,
+                p_supplier_id:    reception.supplier_id,
                 p_items:          items,
-                p_subtotal:       totalSubtotal,
-                p_total_iva:      totalIVA,
-                p_total_amount:   totalFactura,
-                p_total_items:    totalItems
+                p_subtotal:       reception.subtotal,
+                p_total_iva:      reception.total_iva,
+                p_total_amount:   reception.total_amount,
+                p_total_items:    reception.total_items
             });
 
             if (rpcError) {
-                if (rpcError.message && rpcError.message.includes('DUPLICATE_INVOICE')) {
+                if (rpcError.message?.includes('DUPLICATE_INVOICE')) {
                     vibrate([100, 50, 100, 50, 100]);
                     notify(`⚠️ La factura #${invoiceNum} ya fue registrada`, 'error');
                     return;
@@ -167,73 +137,52 @@ export async function confirmarRecepcion() {
             vibrate([100, 50, 100]);
             notify('✅ Recepción registrada exitosamente');
 
-            // El stock ya quedó actualizado atómicamente en el servidor.
-            // Recargamos el inventario real en vez de mutarlo a mano en el cliente.
+            // El stock ya se actualizó atómicamente en el servidor: recargar en vez de calcular a mano.
             await cargarInventario();
-            OfflineManager.saveInventory([...inventory]);
-            OfflineManager.updateLastSync();
 
         } else {
-            // ── MODO OFFLINE ──────────────────────────────────────────
-            logger.info('Guardando recepción OFFLINE...');
+            // ── MODO LOCAL ────────────────────────────────────────────
+            // PRIMERO se encola la recepción; solo si se guardó se toca el inventario
+            // y se vacía el carrito (antes se vaciaba aunque el guardado fallara).
+            const saved = OfflineManager.savePendingReception(reception);
+
+            if (saved === 'duplicate') {
+                notify(`⚠️ Ya hay una recepción pendiente de esa factura para este proveedor`, 'error');
+                return;
+            }
+            if (saved !== true) {
+                notify('❌ No se pudo guardar la recepción (¿almacenamiento lleno?). El carrito se conserva.', 'error');
+                return;
+            }
 
             items.forEach(item => {
                 const product = inventory.find(p => p.id === item.product_id);
                 if (product) {
-                    const oldQty     = Number(product.quantity) || 0;
-                    product.quantity = oldQty + item.qty;
+                    product.quantity   = (Number(product.quantity) || 0) + item.qty;
                     product.sale_price = item.sale_price;
-                    logger.info(`${product.name}: ${oldQty} → ${product.quantity}`);
-                } else {
-                    logger.warn(`Producto no encontrado: ${item.product_id}`);
                 }
             });
-
             OfflineManager.saveInventory([...inventory]);
-            logger.success('Inventario local actualizado');
-
-            const saved = OfflineManager.savePendingReception(reception);
-            if (!saved) {
-                logger.warn('No se pudo guardar recepción pendiente');
-                notify('⚠️ Recepción guardada localmente pero no en cola de sincronización', 'error');
-            } else {
-                logger.success('Recepción guardada en cola');
-            }
 
             vibrate([100, 50, 100]);
-            notify('🔴 Recepción guardada localmente (pendiente de sincronizar)', 'success');
+            notify('🔴 Recepción guardada localmente (pendiente de sincronizar)');
             updateSyncBadge();
         }
 
         // ── Limpiar interfaz ──────────────────────────────────────────
-        logger.info('Limpiando interfaz...');
         cart.length = 0;
         setCurrentSupplier(null);
         invoiceInput.value = '';
-
         const supplierDisplay = $('supplierDisplay');
         if (supplierDisplay) supplierDisplay.value = '';
 
+        clearSession();
         renderCart();
-        logger.success('Recepción completada');
 
     } catch (e) {
         logger.error('Error detallado: ' + e.message);
         notify('Error al registrar recepción: ' + e.message, 'error');
-
-        const hasConnection = await OfflineManager.checkConnection();
-        if (hasConnection) {
-            try {
-                logger.info('Recargando inventario después de error...');
-                await cargarInventario();
-                OfflineManager.saveInventory([...inventory]);
-            } catch (reloadError) {
-                logger.error('Error recargando inventario: ' + reloadError.message);
-            }
-        }
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '✅ CONFIRMAR'; }
+        if (btn) { btn.disabled = false; btn.textContent = '✅ Confirmar'; }
     }
 }
-
-logger.success('reception.js cargado');

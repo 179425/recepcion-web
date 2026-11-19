@@ -4,13 +4,15 @@
 import { $, logger, notify, updateSyncBadge } from './utils.js';
 import { sb, suppliers, setCurrentSupplier, currentSupplier } from './config.js';
 import { OfflineManager } from './offline-manager.js';
+import { saveSession } from './session.js';
+
+const isTemp = (id) => String(id).startsWith('temp_');
 
 // ============================================
 // CARGAR PROVEEDORES
 // ============================================
 
-export async function cargarProveedores() {
-    logger.info('Cargando proveedores...');
+export async function cargarProveedores(strict = false) {
     const currentData = [...suppliers];
 
     try {
@@ -18,21 +20,22 @@ export async function cargarProveedores() {
         if (error) throw error;
 
         if (data && data.length > 0) {
-            // Mutar en sitio — nunca reasignar el binding importado
+            // Conservar los proveedores creados offline que aún no se sincronizaron
+            const pendingLocal = currentData.filter(s => isTemp(s.id));
+            const merged = [...data, ...pendingLocal].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+
             suppliers.length = 0;
-            suppliers.push(...data);
+            suppliers.push(...merged);
 
-            OfflineManager.saveSuppliers(data);
+            OfflineManager.saveSuppliers(merged);
             OfflineManager.updateLastSync();
-
-            logger.success(`${data.length} proveedores cargados`);
-            return data;
-        } else {
-            logger.warn('No se obtuvieron proveedores del servidor');
-            return currentData;
+            return merged;
         }
+        logger.warn('No se obtuvieron proveedores del servidor');
+        return currentData;
     } catch (error) {
         logger.error('Error cargando proveedores: ' + error.message);
+        if (strict) throw error;
         return currentData;
     }
 }
@@ -82,7 +85,7 @@ export function renderSuppliers() {
             div.onclick = () => selectSupplier(s);
 
             const tempBadge = s.is_temp
-                ? '<span style="background:#f59e0b;color:white;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:bold;margin-left:6px">OFFLINE</span>'
+                ? '<span class="badge-offline">OFFLINE</span>'
                 : '';
 
             div.innerHTML = `
@@ -112,6 +115,7 @@ export function selectSupplier(supplier) {
     if (display) display.value = supplier.name;
 
     closeSupplierModal();
+    saveSession();
 
     if (supplier.is_temp) {
         notify('⚠️ Proveedor creado offline (pendiente de sincronizar)', 'error');
@@ -132,6 +136,17 @@ export async function crearProveedor() {
     const contact_phone = phoneInput?.value.trim() || '';
 
     if (!name) { notify('Pon un nombre', 'error'); nameInput.focus(); return; }
+
+    // Evitar duplicados (sin distinguir mayúsculas/tildes): se selecciona el existente
+    const key = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const dup = suppliers.find(s => key(s.name) === key(name));
+    if (dup) {
+        nameInput.value = '';
+        if (phoneInput) phoneInput.value = '';
+        notify('Ese proveedor ya existe, quedó seleccionado');
+        selectSupplier(dup);
+        return;
+    }
 
     const hasConnection = await OfflineManager.checkConnection();
 
@@ -168,7 +183,7 @@ export async function crearProveedor() {
             // ── MODO OFFLINE ─────────────────────────────────────────────
             logger.info('Creando proveedor OFFLINE...');
 
-            const tempId = 'temp_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+            const tempId = 'temp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 11);
 
             const localSupplier = {
                 ...newSupplier,
@@ -209,4 +224,3 @@ export async function crearProveedor() {
     }
 }
 
-logger.success('suppliers.js cargado');

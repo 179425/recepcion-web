@@ -2,7 +2,9 @@
 // CART.JS - MÓDULO ES6
 // ============================================
 import { $, logger, notify, vibrate } from './utils.js';
-import { cart, inventory, currentSupplier, setCurrentSupplier } from './config.js';
+import { cart, inventory, currentSupplier } from './config.js';
+import { calcItemAmounts, impliedUtilidad } from './pricing.js';
+import { saveSession } from './session.js';
 
 // calcularPrecios se importa desde products.js.
 // Para evitar una importación circular (products.js también importa cart.js),
@@ -50,10 +52,12 @@ export function renderCart() {
         const itemSalePrice     = Number(item.salePrice || item.purchasePrice || 0);
         const itemPurchasePrice = Number(item.purchasePrice || 0);
         const itemQty           = Number(item.qty || 1);
-        const itemSubtotal      = itemPurchasePrice * itemQty;
+        const amounts           = calcItemAmounts(item);
+        const itemSubtotal      = amounts.total;           // incluye IVA e impuesto extra
+        const totalLabel        = amounts.hasTax ? 'TOTAL + IMP.' : 'SUBTOTAL';
 
         const tempBadge = String(item.productId).startsWith('temp_')
-            ? '<span style="background:#f59e0b;color:white;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:bold;margin-left:6px">OFFLINE</span>'
+            ? '<span class="badge-offline">OFFLINE</span>'
             : '';
 
         div.innerHTML = `
@@ -62,7 +66,7 @@ export function renderCart() {
                     <span class="cart-item-number">${index + 1}</span>
                     <div>
                         <div class="cart-item-name">${itemName}${tempBadge}</div>
-                        <div class="cart-item-sale-price">$${itemSalePrice.toLocaleString()}</div>
+                        <div class="cart-item-sale-price">$${itemSalePrice.toLocaleString('es-CO')}</div>
                     </div>
                 </div>
                 <div class="cart-item-actions">
@@ -74,11 +78,11 @@ export function renderCart() {
             <div class="cart-item-details">
                 <div class="detail-box">
                     <span class="detail-label">COMPRA</span>
-                    <span class="detail-value">$${itemPurchasePrice.toLocaleString()}</span>
+                    <span class="detail-value">$${itemPurchasePrice.toLocaleString('es-CO')}</span>
                 </div>
                 <div class="detail-box">
-                    <span class="detail-label">SUBTOTAL</span>
-                    <span class="detail-value detail-subtotal">$${itemSubtotal.toLocaleString()}</span>
+                    <span class="detail-label">${totalLabel}</span>
+                    <span class="detail-value detail-subtotal">$${Math.round(itemSubtotal).toLocaleString('es-CO')}</span>
                 </div>
                 <div class="detail-box qty-edit-box" data-action="edit-qty">
                     <span class="detail-label">CANT.</span>
@@ -208,12 +212,16 @@ export function updateCartSummary() {
     let totalDinero = 0;
 
     cart.forEach(item => {
-        totalItems  += Number(item.qty) || 0;
-        totalDinero += (Number(item.purchasePrice) * Number(item.qty)) || 0;
+        const a = calcItemAmounts(item);
+        totalItems  += a.qty;
+        totalDinero += a.total;     // mismo cálculo que se registra al confirmar
     });
+    totalDinero = Math.round(totalDinero);
 
     totalItemsLabel.textContent = totalItems;
     totalLabel.textContent      = `$${totalDinero.toLocaleString('es-CO')}`;
+
+    saveSession();   // la recepción en curso sobrevive a recargas
 }
 
 // ============================================
@@ -245,6 +253,12 @@ export function agregarAlCarrito(productId) {
             name:          product.name,
             purchasePrice: product.purchase_price || 0,
             salePrice:     product.sale_price     || 0,
+            // Si la tabla products tiene estas columnas se usan; si no, quedan en 0
+            // y se pueden fijar con ✏️ (calculadora).
+            hasIva:        !!product.has_iva,
+            ivaRate:       Number(product.iva_rate)       || 0,
+            extraTaxRate:  Number(product.extra_tax_rate) || 0,
+            utilidadRate:  Number(product.profit_rate)    || 0,
             qty:           1
         });
         renderCart();
@@ -279,7 +293,7 @@ export function updateSingleCartItem(index, cartItemElement) {
 
     const subtotal = cartItemElement.querySelector('.detail-subtotal');
     if (subtotal) {
-        subtotal.textContent = `$${(item.purchasePrice * item.qty).toLocaleString()}`;
+        subtotal.textContent = `$${Math.round(calcItemAmounts(item).total).toLocaleString('es-CO')}`;
     }
 
     updateCartSummary();
@@ -315,7 +329,10 @@ export function editCartItem(index) {
     cantidadInput.value = 1;
     ivaInput.value      = item.ivaRate      || 0;
     extraTaxInput.value = item.extraTaxRate  || 0;
-    utilidadInput.value = item.utilidadRate  || 0;
+    // Sin utilidad guardada, se deduce del precio de venta actual (antes quedaba en 0
+    // y obligaba a reescribirla).
+    utilidadInput.value = item.utilidadRate ||
+        impliedUtilidad(item.purchasePrice, item.salePrice, item.ivaRate, item.extraTaxRate) || 0;
 
     modal.dataset.editIndex = index;
 
@@ -343,17 +360,11 @@ export function vaciarCarrito() {
     }
 }
 
-export function removeFromCart(index) {
-    if (confirm('¿Eliminar este producto?')) {
-        cart.splice(index, 1);
-        renderCart();
-    }
-}
-
 // ============================================
 // ACTUALIZAR IDs TEMPORALES TRAS SINCRONIZACIÓN
 // ============================================
 
+// Acepta mapeos {temp_id: id_real}. Puede llamarse varias veces sin efectos secundarios.
 export function updateCartAfterSync(productMapping, supplierMapping) {
     if (!productMapping && !supplierMapping) return false;
 

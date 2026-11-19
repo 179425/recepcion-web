@@ -2,78 +2,37 @@
 <html lang="es">
 <head>
     <meta charset="utf-8"/>
-    <title>SeArys Recepción v1.4 - Offline Ready</title>
-    <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
-
-    <!-- Supabase vendorizado localmente (la app funciona offline dentro del WebView,
-         un WebView sin conexión no puede cargar el CDN) — debe cargarse ANTES del módulo principal -->
-    <script src="js/vendor/supabase.js"></script>
-
+    <title>SeArys Recepción</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1"/>
     <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
 
 <!-- Indicador de estado de conexión -->
-<div id="connectionIndicator" style="
-    position: fixed; top: 10px; right: 10px; padding: 8px 16px;
-    border-radius: 20px; background: #10b981; color: white;
-    font-size: 12px; font-weight: 600; z-index: 9999;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.2);
-    display: flex; align-items: center; gap: 6px;">
-    🟢 Online
+<div id="connectionIndicator" class="conn-indicator" role="status" aria-live="polite">🟢 Online</div>
+
+<!-- Avisos (toast) -->
+<div id="msgBox" role="status" aria-live="polite"></div>
+
+<!-- Acciones flotantes -->
+<div class="fab-stack">
+    <div id="syncButton" style="display:none">
+        <button class="fab fab-sync" onclick="forceSyncPendingReceptions()" title="Sincronizar pendientes" aria-label="Sincronizar pendientes">
+            🔄<span id="syncBadge" class="sync-badge"></span>
+        </button>
+    </div>
+    <button class="fab fab-stats" onclick="showCacheStats()" title="Ver estadísticas" aria-label="Ver estadísticas">📊</button>
+    <button class="fab fab-admin" onclick="showAdminPanel()" title="Administración" aria-label="Administración">🔧</button>
 </div>
 
-<!-- Botón para sincronizar manualmente -->
-<div id="syncButton" style="position: fixed; bottom: 140px; right: 10px; z-index: 999; display: none;">
-    <button onclick="forceSyncPendingReceptions()" style="
-        width: 50px; height: 50px; border-radius: 50%;
-        border: none; background: #10b981; color: white;
-        font-size: 20px; cursor: pointer;
-        box-shadow: 0 4px 12px rgba(16,185,129,0.4);
-        position: relative;" title="Sincronizar pendientes">
-        🔄
-        <span id="syncBadge" style="
-            position: absolute; top: -5px; right: -5px;
-            background: #ef4444; color: white; border-radius: 50%;
-            width: 22px; height: 22px; font-size: 11px; font-weight: bold;
-            display: flex; align-items: center; justify-content: center;
-            border: 2px solid white;"></span>
-    </button>
-</div>
-
-<!-- Botón para ver estadísticas -->
-<div style="position: fixed; bottom: 80px; right: 10px; z-index: 999;">
-    <button onclick="showCacheStats()" style="
-        width: 50px; height: 50px; border-radius: 50%;
-        border: none; background: #6366f1; color: white;
-        font-size: 20px; cursor: pointer;
-        box-shadow: 0 4px 12px rgba(99,102,241,0.4);" title="Ver estadísticas">
-        📊
-    </button>
-</div>
-
-<div id="msgBox" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:green;color:white;padding:15px 30px;border-radius:8px;display:none;z-index:11000;font-weight:bold;text-align:center"></div>
-
-<!-- Botón de Administración -->
-<div style="position: fixed; bottom: 20px; right: 10px; z-index: 999;">
-    <button onclick="showAdminPanel()" style="
-        width: 50px; height: 50px; border-radius: 50%;
-        border: none; background: linear-gradient(135deg, #f59e0b 0%, #f97316 100%);
-        color: white;
-        font-size: 20px; cursor: pointer;
-        box-shadow: 0 4px 12px rgba(249,115,22,0.4);" title="Administración">
-        🔧
-    </button>
-</div>
-
-<div class="tabs">
-    <div id="tabRecepcion" class="tab active" onclick="switchView('recepcion')">🛒 RECEPCIÓN</div>
-    <div id="tabHistorial" class="tab" onclick="switchView('historial')">📋 HISTORIAL</div>
+<div class="tabs" role="tablist">
+    <button id="tabRecepcion" class="tab active" role="tab" aria-selected="true" onclick="switchView('recepcion')">🛒 RECEPCIÓN</button>
+    <button id="tabHistorial" class="tab" role="tab" aria-selected="false" onclick="switchView('historial')">📋 HISTORIAL</button>
 </div>
 
 <div id="viewRecepcion" class="view active">
     <div class="header">
-        <input type="text" id="invoiceNumber" placeholder="Número de Factura" style="margin-bottom:10px">
+        <input type="text" id="invoiceNumber" placeholder="Número de Factura" aria-label="Número de factura" style="margin-bottom:10px">
         <div style="display:flex;gap:10px">
             <input type="text" id="supplierDisplay" placeholder="Seleccionar Proveedor" readonly
                    style="flex:1;cursor:pointer;background:#f8fafc" onclick="openSupplierModal()">
@@ -100,7 +59,7 @@
                 <button class="action-btn btn-supplier" onclick="openSupplierModal()" title="Gestionar proveedores">📦 Proveedor</button>
                 <button class="action-btn btn-product" onclick="openProductModal()" title="Crear nuevo producto">⊕ Producto</button>
                 <button class="action-btn btn-clear" onclick="vaciarCarrito()" title="Limpiar carrito">🗑</button>
-                <button class="action-btn btn-confirm" onclick="confirmarRecepcion()" title="Confirmar recepción">✅ Confirmar</button>
+                <button id="confirmBtn" class="action-btn btn-confirm" onclick="confirmarRecepcion()" title="Confirmar recepción">✅ Confirmar</button>
             </div>
         </div>
     </div>
@@ -119,12 +78,13 @@
     <div class="modal-content">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
             <h3 style="color:var(--p)">👥 Proveedores</h3>
-            <button onclick="closeSupplierModal()" style="border:none;background:none;font-size:24px;cursor:pointer">×</button>
+            <button onclick="closeSupplierModal()" aria-label="Cerrar" style="border:none;background:none;font-size:24px;cursor:pointer">×</button>
         </div>
         <input type="text" id="searchSupplier" placeholder="Buscar..." oninput="renderSuppliers()" style="margin-bottom:10px">
         <div id="suppliersList" style="max-height:200px;overflow-y:auto;margin-bottom:15px"></div>
         <div style="border-top:1px solid #eee;padding-top:10px">
             <input type="text" id="newSupplierName" placeholder="Nuevo Nombre" style="margin-bottom:10px">
+            <input type="tel" id="newSupplierPhone" placeholder="Teléfono (opcional)" style="margin-bottom:10px">
             <button class="action-btn btn-confirm" onclick="crearProveedor()" style="width:100%;padding:10px;margin:0">Crear Proveedor</button>
         </div>
     </div>
@@ -134,7 +94,7 @@
     <div class="modal-content" style="max-width:500px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
             <h3 style="color:var(--p)">💰 Calculadora de Precios</h3>
-            <button onclick="closeProductModal()" style="border:none;background:none;font-size:24px;cursor:pointer">×</button>
+            <button onclick="closeProductModal()" aria-label="Cerrar" style="border:none;background:none;font-size:24px;cursor:pointer">×</button>
         </div>
 
         <div style="display:flex;flex-direction:column;gap:12px">
@@ -228,7 +188,7 @@
                 </div>
             </div>
 
-            <button class="action-btn btn-confirm" onclick="crearProducto()" style="width:100%;padding:14px;margin:0;font-size:14px">
+            <button class="action-btn btn-confirm modal-save" onclick="crearProducto()" style="width:100%;padding:14px;margin:0;font-size:14px">
                 💾 GUARDAR PRODUCTO
             </button>
         </div>
