@@ -1,8 +1,8 @@
 // ============================================
 // CART.JS - MÓDULO ES6
 // ============================================
-import { $, logger, notify, vibrate } from './utils.js';
-import { cart, inventory, currentSupplier } from './config.js';
+import { $, logger, notify, escapeHtml } from './utils.js';
+import { cart, inventory } from './config.js';
 import { calcItemAmounts, impliedUtilidad } from './pricing.js';
 import { saveSession } from './session.js';
 
@@ -56,16 +56,12 @@ export function renderCart() {
         const itemSubtotal      = amounts.total;           // incluye IVA e impuesto extra
         const totalLabel        = amounts.hasTax ? 'TOTAL + IMP.' : 'SUBTOTAL';
 
-        const tempBadge = String(item.productId).startsWith('temp_')
-            ? '<span class="badge-offline">OFFLINE</span>'
-            : '';
-
         div.innerHTML = `
             <div class="cart-item-header">
                 <div class="cart-item-title">
                     <span class="cart-item-number">${index + 1}</span>
                     <div>
-                        <div class="cart-item-name">${itemName}${tempBadge}</div>
+                        <div class="cart-item-name">${escapeHtml(itemName)}</div>
                         <div class="cart-item-sale-price">$${itemSalePrice.toLocaleString('es-CO')}</div>
                     </div>
                 </div>
@@ -264,8 +260,6 @@ export function agregarAlCarrito(productId) {
         renderCart();
     }
 
-    vibrate(50);
-
     setTimeout(() => {
         const container = $('cartContainer');
         if (container) container.scrollTop = container.scrollHeight;
@@ -358,45 +352,6 @@ export function vaciarCarrito() {
         cart.length = 0;
         renderCart();
     }
-}
-
-// ============================================
-// ACTUALIZAR IDs TEMPORALES TRAS SINCRONIZACIÓN
-// ============================================
-
-// Acepta mapeos {temp_id: id_real}. Puede llamarse varias veces sin efectos secundarios.
-export function updateCartAfterSync(productMapping, supplierMapping) {
-    if (!productMapping && !supplierMapping) return false;
-
-    let updated = false;
-
-    cart.forEach(item => {
-        if (productMapping && productMapping[item.productId]) {
-            const oldId    = item.productId;
-            item.productId = productMapping[oldId];
-            updated        = true;
-            logger.info(`Carrito: ${item.name} - ID actualizado ${oldId} → ${item.productId}`);
-        }
-    });
-
-    // currentSupplier es una referencia a objeto — se muta directamente.
-    // Usamos setCurrentSupplier() para reasignar cuando sea necesario.
-    if (supplierMapping && currentSupplier && supplierMapping[currentSupplier.id]) {
-        const oldId = currentSupplier.id;
-        currentSupplier.id = supplierMapping[oldId];
-        delete currentSupplier.is_temp;
-        delete currentSupplier.created_offline;
-        delete currentSupplier.pending_sync;
-        logger.info(`Proveedor actual actualizado: ${oldId} → ${currentSupplier.id}`);
-        updated = true;
-    }
-
-    if (updated) {
-        renderCart();
-        logger.success('Carrito actualizado con IDs reales');
-    }
-
-    return updated;
 }
 
 logger.success('cart.js cargado');

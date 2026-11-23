@@ -1,9 +1,9 @@
 // ============================================
 // UTILS.JS - MÓDULO BASE (sin dependencias)
 // ============================================
-// No importa nada de otros módulos del proyecto. Las dependencias que crearían
-// ciclos (OfflineManager, cargarHistorial) se inyectan con setters desde main.js
-// y history.js.
+// No importa nada de otros módulos del proyecto. La única dependencia que
+// crearía un ciclo (cargarHistorial) se inyecta con setCargarHistorial()
+// desde history.js.
 // ============================================
 
 // ── Logging ─────────────────────────────────────────────────────────────────
@@ -22,6 +22,15 @@ export function $(id) {
     const element = document.getElementById(id);
     if (!element) logger.warn(`Elemento no encontrado: ${id}`);
     return element;
+}
+
+// ── Escapar HTML ────────────────────────────────────────────────────────────
+// Todo texto que venga de la base de datos o del usuario (nombres, facturas,
+// teléfonos) debe pasar por aquí antes de insertarse con innerHTML.
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+export function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
 }
 
 // ── Fecha local (YYYY-MM-DD) ────────────────────────────────────────────────
@@ -49,36 +58,13 @@ export function notify(msg, type = 'success') {
     _notifyTimer = setTimeout(() => box.classList.remove('show'), 3500);
 }
 
-// ── Vibración (no-op en escritorio) ─────────────────────────────────────────
-export function vibrate(pattern) {
-    try { if ('vibrate' in navigator) navigator.vibrate(pattern); } catch { /* nada */ }
-}
-
-// ── Badge de sincronización ─────────────────────────────────────────────────
-// OfflineManager se inyecta desde main.js con setOfflineManager().
-let _offlineManager = null;
-export function setOfflineManager(om) { _offlineManager = om; }
-
-export function updateSyncBadge() {
-    try {
-        const syncButton = $('syncButton');
-        const badge      = $('syncBadge');
-        if (!syncButton || !badge || !_offlineManager) return;
-
-        const stats = _offlineManager.getCacheStats();
-        const totalPending = (stats.pendingReceptions || 0) + (stats.pendingProducts || 0) + (stats.pendingSuppliers || 0);
-
-        if (totalPending > 0) {
-            syncButton.style.display = 'block';
-            badge.textContent = totalPending;
-            badge.dataset.kind = stats.pendingProducts > 0 ? 'products'
-                               : stats.pendingSuppliers > 0 ? 'suppliers' : 'receptions';
-        } else {
-            syncButton.style.display = 'none';
-        }
-    } catch (error) {
-        logger.error('Error en updateSyncBadge: ' + error.message);
-    }
+// ── Conexión ────────────────────────────────────────────────────────────────
+// La app necesita internet para funcionar. Antes de escribir en la base de
+// datos se comprueba y, si no hay red, se avisa en vez de fallar a medias.
+export function requireOnline() {
+    if (navigator.onLine) return true;
+    notify('🔴 Sin conexión a internet. Intenta de nuevo cuando vuelva la red.', 'error');
+    return false;
 }
 
 // ── Navegación entre vistas ─────────────────────────────────────────────────

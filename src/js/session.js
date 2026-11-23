@@ -26,16 +26,19 @@ export function restoreSession() {
         if (!raw) return false;
         const s = JSON.parse(raw);
 
+        // Descarta restos de la antigua versión offline (IDs "temp_…"): ya no existen.
+        const isLegacyTemp = (id) => String(id).startsWith('temp_');
+
         cart.length = 0;
-        if (Array.isArray(s.cart)) cart.push(...s.cart);
-        setCurrentSupplier(s.supplier || null);
+        if (Array.isArray(s.cart)) cart.push(...s.cart.filter(i => !isLegacyTemp(i.productId)));
+        setCurrentSupplier(s.supplier && !isLegacyTemp(s.supplier.id) ? s.supplier : null);
 
         const invoice = $('invoiceNumber');
         if (invoice) invoice.value = s.invoice || '';
         const display = $('supplierDisplay');
-        if (display) display.value = s.supplier?.name || '';
+        if (display) display.value = currentSupplier?.name || '';
 
-        return cart.length > 0 || !!s.invoice || !!s.supplier;
+        return cart.length > 0 || !!s.invoice || !!currentSupplier;
     } catch (e) {
         logger.warn('Sesión guardada ilegible, se ignora: ' + e.message);
         localStorage.removeItem(KEY);

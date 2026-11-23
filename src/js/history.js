@@ -1,7 +1,7 @@
 // ============================================
 // HISTORY.JS - MÓDULO ES6
 // ============================================
-import { $, logger, setCargarHistorial } from './utils.js';
+import { $, logger, setCargarHistorial, escapeHtml } from './utils.js';
 import { sb, HISTORY_PAGE_SIZE } from './config.js';
 
 // Registrar cargarHistorial en utils.js para que switchView pueda llamarla
@@ -52,19 +52,19 @@ const HistoryTemplates = {
             : '—';
 
         return `
-            <div class="hc" data-id="${r.id}">
-                <div class="hc-main" onclick="toggleProducts(${r.id})">
+            <div class="hc" data-id="${escapeHtml(r.id)}">
+                <div class="hc-main">
                     <div class="hc-left">
-                        <div class="hc-invoice">#${r.invoice_number}</div>
-                        <div class="hc-date">${fecha} · ${r.total_items ?? '—'} un.</div>
+                        <div class="hc-invoice">#${escapeHtml(r.invoice_number)}</div>
+                        <div class="hc-date">${fecha} · ${escapeHtml(r.total_items ?? '—')} un.</div>
                     </div>
                     <div class="hc-right">
-                        <div class="hc-supplier">${r.suppliers?.name || 'N/A'}</div>
+                        <div class="hc-supplier">${escapeHtml(r.suppliers?.name || 'N/A')}</div>
                         <div class="hc-total">$${total}</div>
                     </div>
                     <div class="hc-arrow">▼</div>
                 </div>
-                <div class="hc-products" id="products-${r.id}"></div>
+                <div class="hc-products" id="products-${escapeHtml(r.id)}"></div>
             </div>
         `;
     },
@@ -76,8 +76,8 @@ const HistoryTemplates = {
         return items.map((item, i) => `
             <div class="hp-item">
                 <span class="hp-num">${i + 1}</span>
-                <span class="hp-name">${item.name}</span>
-                <span class="hp-qty">${item.qty}</span>
+                <span class="hp-name">${escapeHtml(item.name)}</span>
+                <span class="hp-qty">${escapeHtml(item.qty)}</span>
             </div>
         `).join('');
     },
@@ -233,15 +233,21 @@ export function refreshHistorial() {
 // INICIALIZACIÓN DEL DOM
 // ============================================
 
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => HistoryModule.dom.init());
-} else {
+function initHistoryDom() {
     HistoryModule.dom.init();
+    // Un solo listener para todas las tarjetas (en vez de onclick inline por tarjeta).
+    HistoryModule.dom.container?.addEventListener('click', (e) => {
+        const main = e.target.closest('.hc-main');
+        if (!main) return;
+        const card = main.closest('.hc');
+        if (card) toggleProducts(card.dataset.id);
+    });
 }
 
-// toggleProducts se sigue llamando desde onclick inline en el HTML generado,
-// así que lo exponemos en window como puente temporal hasta refactorizar el HTML.
-// Cuando el HTML use event delegation esto se puede eliminar.
-window.toggleProducts = toggleProducts;
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initHistoryDom);
+} else {
+    initHistoryDom();
+}
 
 logger.success('history.js cargado');

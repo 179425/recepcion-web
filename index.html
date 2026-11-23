@@ -4,26 +4,14 @@
     <meta charset="utf-8"/>
     <title>SeArys Recepción</title>
     <meta name="viewport" content="width=device-width,initial-scale=1"/>
-    <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
 
 <!-- Indicador de estado de conexión -->
-<div id="connectionIndicator" class="conn-indicator" role="status" aria-live="polite">🟢 Online</div>
+<div id="connectionIndicator" class="conn-indicator" role="status" aria-live="polite">🟢 En línea</div>
 
 <!-- Avisos (toast) -->
 <div id="msgBox" role="status" aria-live="polite"></div>
-
-<!-- Acciones flotantes -->
-<div class="fab-stack">
-    <div id="syncButton" style="display:none">
-        <button class="fab fab-sync" onclick="forceSyncPendingReceptions()" title="Sincronizar pendientes" aria-label="Sincronizar pendientes">
-            🔄<span id="syncBadge" class="sync-badge"></span>
-        </button>
-    </div>
-    <button class="fab fab-stats" onclick="showCacheStats()" title="Ver estadísticas" aria-label="Ver estadísticas">📊</button>
-    <button class="fab fab-admin" onclick="showAdminPanel()" title="Administración" aria-label="Administración">🔧</button>
-</div>
 
 <div class="tabs" role="tablist">
     <button id="tabRecepcion" class="tab active" role="tab" aria-selected="true" onclick="switchView('recepcion')">🛒 RECEPCIÓN</button>
@@ -34,9 +22,9 @@
     <div class="header">
         <input type="text" id="invoiceNumber" placeholder="Número de Factura" aria-label="Número de factura" style="margin-bottom:10px">
         <div style="display:flex;gap:10px">
-            <input type="text" id="supplierDisplay" placeholder="Seleccionar Proveedor" readonly
+            <input type="text" id="supplierDisplay" placeholder="Seleccionar Proveedor" aria-label="Proveedor" readonly
                    style="flex:1;cursor:pointer;background:#f8fafc" onclick="openSupplierModal()">
-            <input type="text" id="find" placeholder="Buscar o escanear producto..." autocomplete="off" style="flex:1" oninput="renderProductSearch()">
+            <input type="text" id="find" placeholder="Buscar o escanear producto..." aria-label="Buscar o escanear producto" autocomplete="off" style="flex:1" oninput="renderProductSearch()">
         </div>
         <div id="productSearchResults" style="display:none"></div>
     </div>
@@ -68,134 +56,164 @@
 <div id="viewHistorial" class="view">
     <div class="history-header">
         <div class="history-filter-container">
-            <input type="date" id="filterDate" onchange="cargarHistorial(true)">
+            <input type="date" id="filterDate" aria-label="Filtrar por fecha" onchange="cargarHistorial(true)">
         </div>
     </div>
     <div id="historyList" style="flex:1;overflow-y:auto;padding:16px"></div>
 </div>
 
-<div id="supplierModal" class="modal">
-    <div class="modal-content">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
-            <h3 style="color:var(--p)">👥 Proveedores</h3>
-            <button onclick="closeSupplierModal()" aria-label="Cerrar" style="border:none;background:none;font-size:24px;cursor:pointer">×</button>
-        </div>
-        <input type="text" id="searchSupplier" placeholder="Buscar..." oninput="renderSuppliers()" style="margin-bottom:10px">
-        <div id="suppliersList" style="max-height:200px;overflow-y:auto;margin-bottom:15px"></div>
-        <div style="border-top:1px solid #eee;padding-top:10px">
-            <input type="text" id="newSupplierName" placeholder="Nuevo Nombre" style="margin-bottom:10px">
-            <input type="tel" id="newSupplierPhone" placeholder="Teléfono (opcional)" style="margin-bottom:10px">
-            <button class="action-btn btn-confirm" onclick="crearProveedor()" style="width:100%;padding:10px;margin:0">Crear Proveedor</button>
-        </div>
-    </div>
-</div>
+<!-- ============================================
+     MODAL: PROVEEDORES
+     Escritorio: lista para elegir (izquierda) + formulario de alta (derecha)
+     ============================================ -->
+<div id="supplierModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="supplierModalTitle">
+    <div class="modal-content modal-md">
+        <header class="modal-header">
+            <h3 id="supplierModalTitle">👥 Proveedores</h3>
+            <button type="button" class="modal-close" onclick="closeSupplierModal()" aria-label="Cerrar">×</button>
+        </header>
 
-<div id="productModal" class="modal">
-    <div class="modal-content" style="max-width:500px">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
-            <h3 style="color:var(--p)">💰 Calculadora de Precios</h3>
-            <button onclick="closeProductModal()" aria-label="Cerrar" style="border:none;background:none;font-size:24px;cursor:pointer">×</button>
-        </div>
+        <div class="modal-body supplier-layout">
+            <section class="supplier-select" aria-label="Seleccionar proveedor">
+                <div class="section-head">
+                    <h4>Seleccionar proveedor</h4>
+                    <span id="suppliersCount" class="muted"></span>
+                </div>
+                <input type="text" id="searchSupplier" class="field-input" placeholder="Buscar proveedor..." aria-label="Buscar proveedor" autocomplete="off" oninput="renderSuppliers()">
+                <div id="suppliersList" class="suppliers-list"></div>
+            </section>
 
-        <div style="display:flex;flex-direction:column;gap:12px">
-            <div style="background:#f8fafc;padding:12px;border-radius:8px;border:2px solid #e2e8f0">
-                <label style="font-size:13px;color:#475569;font-weight:700;display:block;margin-bottom:5px">NOMBRE DEL PRODUCTO *</label>
-                <input type="text" id="newProductName" placeholder="" style="margin:0">
-
-                <label style="font-size:13px;color:#475569;font-weight:700;display:block;margin-top:10px;margin-bottom:5px">CÓDIGO DE BARRAS</label>
-                <div style="display:flex;gap:8px">
-                    <input type="text" id="newProductBarcode" placeholder="Escanea con el lector o escribe el código" style="flex:1;margin:0">
+            <form class="supplier-create" novalidate onsubmit="event.preventDefault(); crearProveedor()">
+                <div class="section-head">
+                    <h4>Nuevo proveedor</h4>
                 </div>
-            </div>
-
-            <div style="background:linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);padding:12px;border-radius:8px;border:2px solid var(--orange)">
-                <h4 style="color:var(--orange);margin:0 0 10px 0;font-size:13px;display:flex;align-items:center;gap:6px">
-                    📦 CÁLCULO DE COSTO
-                </h4>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
-                    <div>
-                        <label style="font-size:13px;color:#475569;font-weight:700;display:block;margin-bottom:3px">TOTAL FACTURADO *</label>
-                        <input type="number" id="totalFacturado" placeholder="" oninput="calcularPrecios()" style="margin:0;text-align:right;font-weight:700;color:var(--orange)">
-                    </div>
-                    <div>
-                        <label style="font-size:13px;color:#475569;font-weight:700;display:block;margin-bottom:3px">CANTIDAD *</label>
-                        <input type="number" id="cantidadRecibida" placeholder="" min="1" oninput="calcularPrecios()" style="margin:0;text-align:right;font-weight:700;color:var(--orange)">
-                    </div>
+                <div class="field">
+                    <label for="newSupplierName">Nombre *</label>
+                    <input type="text" id="newSupplierName" class="field-input" placeholder="Ej: Distribuidora El Sol" autocomplete="off">
                 </div>
-                <div style="background:white;padding:10px;border-radius:6px;text-align:center;border:2px dashed var(--orange)">
-                    <div style="font-size:10px;color:#64748b;font-weight:700;margin-bottom:3px">COSTO UNITARIO</div>
-                    <div id="costoUnitario" style="font-size:22px;font-weight:900;color:var(--orange)">$0</div>
+                <div class="field">
+                    <label for="newSupplierPhone">Teléfono <span class="optional">(opcional)</span></label>
+                    <input type="tel" id="newSupplierPhone" class="field-input" placeholder="300 000 0000" autocomplete="off">
                 </div>
-            </div>
-
-            <div style="background:linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);padding:12px;border-radius:8px;border:2px solid #fbbf24">
-                <h4 style="color:#d97706;margin:0 0 10px 0;font-size:13px;display:flex;align-items:center;gap:6px">
-                    📊 IMPUESTOS
-                </h4>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
-                    <div>
-                        <label style="font-size:13px;color:#475569;font-weight:700;display:block;margin-bottom:3px">IVA (%)</label>
-                        <input type="number" id="ivaRate" placeholder="" min="0" max="100" step="0.1" oninput="calcularPrecios()" style="margin:0;text-align:right">
-                    </div>
-                    <div>
-                        <label style="font-size:13px;color:#475569;font-weight:700;display:block;margin-bottom:3px">IMPUESTO EXTRA (%)</label>
-                        <input type="number" id="extraTaxRate" placeholder="" min="0" max="100" step="0.1" oninput="calcularPrecios()" style="margin:0;text-align:right">
-                    </div>
-                </div>
-                <div style="background:white;padding:8px;border-radius:6px;border:2px solid #fbbf24;margin-bottom:8px">
-                    <div style="display:flex;justify-content:space-between;align-items:center">
-                        <span style="font-size:10px;color:#64748b;font-weight:700">TOTAL IMPUESTOS/UNIDAD:</span>
-                        <span id="totalImpuestos" style="font-size:16px;font-weight:800;color:#d97706">$0</span>
-                    </div>
-                </div>
-                <div style="background:white;padding:10px;border-radius:6px;text-align:center;border:2px dashed #d97706">
-                    <div style="font-size:10px;color:#64748b;font-weight:700;margin-bottom:3px">COSTO + IMPUESTOS</div>
-                    <div id="costoConImpuestos" style="font-size:20px;font-weight:900;color:#d97706">$0</div>
-                </div>
-            </div>
-
-            <div style="background:linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%);padding:12px;border-radius:8px;border:2px solid var(--s)">
-                <h4 style="color:var(--s);margin:0 0 10px 0;font-size:13px;display:flex;align-items:center;gap:6px">
-                    💵 UTILIDAD Y PRECIO DE VENTA
-                </h4>
-                <div>
-                    <label style="font-size:13px;color:#475569;font-weight:700;display:block;margin-bottom:3px">UTILIDAD (%) *</label>
-                    <input type="number" id="utilidadRate" placeholder="" min="0" max="1000" step="0.1" oninput="calcularPrecios()" style="margin:0 0 8px 0;text-align:right">
-                </div>
-                <div style="background:white;padding:8px;border-radius:6px;border:2px solid var(--s);margin-bottom:8px">
-                    <div style="display:flex;justify-content:space-between;align-items:center">
-                        <span style="font-size:10px;color:#64748b;font-weight:700">UTILIDAD/UNIDAD:</span>
-                        <span id="utilidadUnidad" style="font-size:16px;font-weight:800;color:var(--s)">$0</span>
-                    </div>
-                </div>
-                <div style="background:white;padding:12px;border-radius:6px;text-align:center;border:3px solid var(--s)">
-                    <div style="font-size:10px;color:#64748b;font-weight:700;margin-bottom:3px">PRECIO DE VENTA FINAL</div>
-                    <div id="precioVentaFinal" style="font-size:26px;font-weight:900;color:var(--s)">$0</div>
-                </div>
-            </div>
-
-            <div style="background:#f1f5f9;padding:10px;border-radius:8px;border:2px solid #cbd5e1">
-                <div style="font-size:11px;color:#64748b;font-weight:700;margin-bottom:8px;text-align:center">📋 RESUMEN</div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:11px">
-                    <div style="display:flex;justify-content:space-between">
-                        <span style="color:#64748b">Costo Compra:</span>
-                        <strong id="resumenCosto">$0</strong>
-                    </div>
-                    <div style="display:flex;justify-content:space-between">
-                        <span style="color:#64748b">Precio Venta:</span>
-                        <strong id="resumenVenta" style="color:var(--s)">$0</strong>
-                    </div>
-                </div>
-            </div>
-
-            <button class="action-btn btn-confirm modal-save" onclick="crearProducto()" style="width:100%;padding:14px;margin:0;font-size:14px">
-                💾 GUARDAR PRODUCTO
-            </button>
+                <button type="submit" id="saveSupplierBtn" class="action-btn btn-confirm supplier-save">Crear proveedor</button>
+                <p class="hint">Al crearlo queda seleccionado para esta recepción.</p>
+            </form>
         </div>
     </div>
 </div>
 
-<!-- Punto de entrada Vite — único script, carga todo el árbol de módulos -->
+<!-- ============================================
+     MODAL: CALCULADORA DE PRECIOS / PRODUCTO
+     Escritorio: datos a la izquierda, resultado en vivo a la derecha.
+     Enter guarda, Esc cierra.
+     ============================================ -->
+<div id="productModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="productModalTitle">
+    <form class="modal-content modal-lg" novalidate onsubmit="event.preventDefault(); crearProducto()">
+        <header class="modal-header">
+            <h3 id="productModalTitle">💰 Calculadora de Precios</h3>
+            <button type="button" class="modal-close" onclick="closeProductModal()" aria-label="Cerrar">×</button>
+        </header>
+
+        <div class="modal-body product-layout">
+            <div class="product-inputs">
+                <section class="card">
+                    <h4 class="card-title">Datos del producto</h4>
+                    <div class="field-grid">
+                        <div class="field">
+                            <label for="newProductName">Nombre *</label>
+                            <input type="text" id="newProductName" class="field-input" autocomplete="off">
+                        </div>
+                        <div class="field">
+                            <label for="newProductBarcode">Código de barras</label>
+                            <input type="text" id="newProductBarcode" class="field-input" placeholder="Escanea o escribe el código" autocomplete="off">
+                        </div>
+                    </div>
+                </section>
+
+                <section class="card card-cost">
+                    <h4 class="card-title">📦 Costo</h4>
+                    <div class="field-grid">
+                        <div class="field">
+                            <label for="totalFacturado">Total facturado *</label>
+                            <div class="input-wrap prefix"><span>$</span>
+                                <input type="number" id="totalFacturado" class="field-input num" inputmode="decimal" min="0" oninput="calcularPrecios()">
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="cantidadRecibida">Cantidad *</label>
+                            <input type="number" id="cantidadRecibida" class="field-input num" inputmode="numeric" min="1" oninput="calcularPrecios()">
+                        </div>
+                    </div>
+                </section>
+
+                <section class="card card-tax">
+                    <h4 class="card-title">📊 Impuestos</h4>
+                    <div class="field-grid">
+                        <div class="field">
+                            <label for="ivaRate">IVA</label>
+                            <div class="input-wrap suffix">
+                                <input type="number" id="ivaRate" class="field-input num" inputmode="decimal" min="0" max="100" step="0.1" oninput="calcularPrecios()"><span>%</span>
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="extraTaxRate">Impuesto extra</label>
+                            <div class="input-wrap suffix">
+                                <input type="number" id="extraTaxRate" class="field-input num" inputmode="decimal" min="0" max="100" step="0.1" oninput="calcularPrecios()"><span>%</span>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="card card-profit">
+                    <h4 class="card-title">💵 Utilidad</h4>
+                    <div class="field-grid">
+                        <div class="field">
+                            <label for="utilidadRate">Utilidad *</label>
+                            <div class="input-wrap suffix">
+                                <input type="number" id="utilidadRate" class="field-input num" inputmode="decimal" min="0" max="1000" step="0.1" oninput="calcularPrecios()"><span>%</span>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <aside class="product-result" aria-label="Resultado del cálculo" aria-live="polite">
+                <h4 class="result-title">Resultado</h4>
+                <dl class="result-rows">
+                    <div class="result-row">
+                        <dt>Costo unitario</dt>
+                        <dd id="costoUnitario">$0</dd>
+                    </div>
+                    <div class="result-row">
+                        <dt>+ Impuestos / unidad</dt>
+                        <dd id="totalImpuestos">$0</dd>
+                    </div>
+                    <div class="result-row subtotal">
+                        <dt>Costo + impuestos</dt>
+                        <dd id="costoConImpuestos">$0</dd>
+                    </div>
+                    <div class="result-row">
+                        <dt>+ Utilidad / unidad</dt>
+                        <dd id="utilidadUnidad">$0</dd>
+                    </div>
+                </dl>
+                <div class="result-final">
+                    <span class="result-final-label">Precio de venta final</span>
+                    <strong id="precioVentaFinal">$0</strong>
+                    <span class="result-final-note">Redondeado a la centena</span>
+                </div>
+            </aside>
+        </div>
+
+        <footer class="modal-footer">
+            <span class="footer-hint"><kbd>Enter</kbd> guarda · <kbd>Esc</kbd> cierra</span>
+            <button type="button" class="btn-secondary" onclick="closeProductModal()">Cancelar</button>
+            <button type="submit" id="saveProductBtn" class="action-btn btn-confirm modal-save">💾 Guardar producto</button>
+        </footer>
+    </form>
+</div>
+
+<!-- Punto de entrada Vite — único script, carga todo el árbol de módulos y los estilos -->
 <script type="module" src="/src/main.js"></script>
 
 </body>

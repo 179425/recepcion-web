@@ -1,43 +1,25 @@
 // ============================================
 // SUPPLIERS.JS - MÓDULO ES6
 // ============================================
-import { $, logger, notify, updateSyncBadge } from './utils.js';
+import { $, logger, notify, escapeHtml, requireOnline } from './utils.js';
 import { sb, suppliers, setCurrentSupplier, currentSupplier } from './config.js';
-import { OfflineManager } from './offline-manager.js';
 import { saveSession } from './session.js';
 
-const isTemp = (id) => String(id).startsWith('temp_');
+const byName = (a, b) => String(a.name).localeCompare(String(b.name));
+const norm   = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
 // ============================================
 // CARGAR PROVEEDORES
 // ============================================
 
-export async function cargarProveedores(strict = false) {
-    const currentData = [...suppliers];
+/** Descarga los proveedores. Lanza el error si falla (quien llama decide qué hacer). */
+export async function cargarProveedores() {
+    const { data, error } = await sb.from('suppliers').select('*').order('name');
+    if (error) throw error;
 
-    try {
-        const { data, error } = await sb.from('suppliers').select('*').order('name');
-        if (error) throw error;
-
-        if (data && data.length > 0) {
-            // Conservar los proveedores creados offline que aún no se sincronizaron
-            const pendingLocal = currentData.filter(s => isTemp(s.id));
-            const merged = [...data, ...pendingLocal].sort((a, b) => String(a.name).localeCompare(String(b.name)));
-
-            suppliers.length = 0;
-            suppliers.push(...merged);
-
-            OfflineManager.saveSuppliers(merged);
-            OfflineManager.updateLastSync();
-            return merged;
-        }
-        logger.warn('No se obtuvieron proveedores del servidor');
-        return currentData;
-    } catch (error) {
-        logger.error('Error cargando proveedores: ' + error.message);
-        if (strict) throw error;
-        return currentData;
-    }
+    suppliers.length = 0;
+    suppliers.push(...(data || []).sort(byName));
+    return suppliers;
 }
 
 // ============================================
@@ -46,10 +28,13 @@ export async function cargarProveedores(strict = false) {
 
 export function openSupplierModal() {
     const modal = $('supplierModal');
-    if (modal) {
-        modal.classList.add('active');
-        renderSuppliers();
-    }
+    if (!modal) return;
+
+    modal.classList.add('active');
+    const search = $('searchSupplier');
+    if (search) search.value = '';
+    renderSuppliers();
+    setTimeout(() => search?.focus(), 100);
 }
 
 export function closeSupplierModal() {
@@ -67,34 +52,32 @@ export function renderSuppliers() {
     const list = $('suppliersList');
     if (!list) return;
 
-    const search = ($('searchSupplier')?.value || '').toLowerCase();
-
     clearTimeout(supplierSearchTimeout);
     supplierSearchTimeout = setTimeout(() => {
-        const filtered = suppliers.filter(s => s.name.toLowerCase().includes(search));
+        const search   = norm($('searchSupplier')?.value);
+        const filtered = suppliers.filter(s => norm(s.name).includes(search));
+
+        const count = $('suppliersCount');
+        if (count) count.textContent = `${filtered.length} de ${suppliers.length}`;
+
         const fragment = document.createDocumentFragment();
+
+        if (filtered.length === 0) {
+            const empty = document.createElement('div');
+            empty.className   = 'supplier-empty';
+            empty.textContent = suppliers.length === 0 ? 'Aún no hay proveedores' : 'Sin resultados';
+            fragment.appendChild(empty);
+        }
 
         filtered.forEach(s => {
             const div = document.createElement('div');
             div.className = 'supplier-item';
-
-            if (currentSupplier && currentSupplier.id === s.id) {
-                div.classList.add('selected');
-            }
-
+            if (currentSupplier && currentSupplier.id === s.id) div.classList.add('selected');
             div.onclick = () => selectSupplier(s);
 
-            const tempBadge = s.is_temp
-                ? '<span class="badge-offline">OFFLINE</span>'
-                : '';
-
             div.innerHTML = `
-                <div style="font-weight:bold;margin-bottom:5px;display:flex;align-items:center">
-                    ${s.name}${tempBadge}
-                </div>
-                <div style="font-size:12px;color:#64748b">
-                    ${s.contact_phone ? `📞 ${s.contact_phone}` : ''}
-                </div>
+                <div class="supplier-name">${escapeHtml(s.name)}</div>
+                ${s.contact_phone ? `<div class="supplier-phone">📞 ${escapeHtml(s.contact_phone)}</div>` : ''}
             `;
             fragment.appendChild(div);
         });
@@ -116,21 +99,19 @@ export function selectSupplier(supplier) {
 
     closeSupplierModal();
     saveSession();
-
-    if (supplier.is_temp) {
-        notify('⚠️ Proveedor creado offline (pendiente de sincronizar)', 'error');
-    }
 }
 
 // ============================================
-// CREAR PROVEEDOR (online / offline)
+// CREAR PROVEEDOR
 // ============================================
 
 export async function crearProveedor() {
     const nameInput  = $('newSupplierName');
     const phoneInput = $('newSupplierPhone');
+    const saveBtn    = $('saveSupplierBtn');
 
     if (!nameInput) { logger.error('Input de nombre no encontrado'); return; }
+    if (saveBtn?.disabled) return;                       // evita doble clic / doble Enter
 
     const name          = nameInput.value.trim();
     const contact_phone = phoneInput?.value.trim() || '';
@@ -138,8 +119,7 @@ export async function crearProveedor() {
     if (!name) { notify('Pon un nombre', 'error'); nameInput.focus(); return; }
 
     // Evitar duplicados (sin distinguir mayúsculas/tildes): se selecciona el existente
-    const key = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-    const dup = suppliers.find(s => key(s.name) === key(name));
+    const dup = suppliers.find(s => norm(s.name) === norm(name));
     if (dup) {
         nameInput.value = '';
         if (phoneInput) phoneInput.value = '';
@@ -148,79 +128,31 @@ export async function crearProveedor() {
         return;
     }
 
-    const hasConnection = await OfflineManager.checkConnection();
+    if (!requireOnline()) return;
+
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Creando...'; }
 
     try {
         const newSupplier = { name };
         if (contact_phone) newSupplier.contact_phone = contact_phone;
 
-        if (hasConnection) {
-            // ── MODO ONLINE ──────────────────────────────────────────────
-            logger.info('Creando proveedor ONLINE...');
+        const { data, error } = await sb.from('suppliers').insert(newSupplier).select().single();
+        if (error) throw error;
 
-            const { data, error } = await sb
-                .from('suppliers')
-                .insert(newSupplier)
-                .select()
-                .single();
+        notify('✅ Proveedor creado exitosamente');
 
-            if (error) throw error;
+        nameInput.value = '';
+        if (phoneInput) phoneInput.value = '';
 
-            notify('✅ Proveedor creado exitosamente');
+        suppliers.push(data);
+        suppliers.sort(byName);
 
-            nameInput.value = '';
-            if (phoneInput) phoneInput.value = '';
-
-            suppliers.push(data);
-            suppliers.sort((a, b) => a.name.localeCompare(b.name));
-
-            OfflineManager.saveSuppliers([...suppliers]);
-            OfflineManager.updateLastSync();
-
-            selectSupplier(data);
-
-        } else {
-            // ── MODO OFFLINE ─────────────────────────────────────────────
-            logger.info('Creando proveedor OFFLINE...');
-
-            const tempId = 'temp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 11);
-
-            const localSupplier = {
-                ...newSupplier,
-                id: tempId,
-                is_temp: true,
-                created_offline: true,
-                pending_sync: true
-            };
-
-            nameInput.value = '';
-            if (phoneInput) phoneInput.value = '';
-
-            suppliers.push(localSupplier);
-            suppliers.sort((a, b) => a.name.localeCompare(b.name));
-
-            OfflineManager.saveSuppliers([...suppliers]);
-
-            const pendingSuppliers = JSON.parse(
-                localStorage.getItem('searys_pending_suppliers') || '[]'
-            );
-            pendingSuppliers.push({
-                tempId,
-                supplier: newSupplier,
-                timestamp: new Date().toISOString()
-            });
-            localStorage.setItem('searys_pending_suppliers', JSON.stringify(pendingSuppliers));
-
-            logger.success('Proveedor guardado en cola de sincronización');
-            notify('🔴 Proveedor creado localmente (pendiente de sincronizar)', 'success');
-            updateSyncBadge();
-
-            selectSupplier(localSupplier);
-        }
+        selectSupplier(data);
 
     } catch (e) {
         logger.error('Error creando proveedor: ' + e.message);
         notify('Error al crear proveedor: ' + e.message, 'error');
+    } finally {
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Crear proveedor'; }
     }
 }
-

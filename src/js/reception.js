@@ -1,20 +1,12 @@
 // ============================================
 // RECEPTION.JS - MÓDULO ES6
 // ============================================
-import { $, logger, notify, vibrate, updateSyncBadge } from './utils.js';
-import { sb, cart, inventory, currentSupplier, setCurrentSupplier } from './config.js';
-import { OfflineManager } from './offline-manager.js';
-import { renderCart, updateCartAfterSync } from './cart.js';
+import { $, logger, notify, requireOnline } from './utils.js';
+import { sb, cart, currentSupplier, setCurrentSupplier } from './config.js';
+import { renderCart } from './cart.js';
 import { cargarInventario } from './products.js';
-import { cargarProveedores } from './suppliers.js';
 import { calcItemAmounts } from './pricing.js';
 import { clearSession } from './session.js';
-
-const isTemp = (id) => String(id).startsWith('temp_');
-
-function hasTempIds() {
-    return isTemp(currentSupplier?.id) || cart.some(item => isTemp(item.productId));
-}
 
 /** Construye la recepción a partir del carrito con los mismos importes que ve el usuario. */
 function buildReception(invoiceNum, supplier) {
@@ -44,7 +36,6 @@ function buildReception(invoiceNum, supplier) {
         reception: {
             invoice_number: invoiceNum,
             supplier_id:    supplier.id,
-            items:          JSON.stringify(items),
             total_items:    sum('qty'),
             subtotal:       sum('subtotal'),
             total_iva:      sum('iva'),
@@ -69,115 +60,54 @@ export async function confirmarRecepcion() {
     if (!invoiceNum)       { notify('Ingresa el número de factura', 'error'); invoiceInput.focus(); return; }
     if (!currentSupp)      { notify('Selecciona un proveedor', 'error'); return; }
     if (cart.length === 0) { notify('El carrito está vacío', 'error'); return; }
+    if (!requireOnline())  return;
 
-    // Evita doble clic mientras hay diálogos/consultas en curso
+    // Evita doble clic mientras la consulta está en curso
     if (btn?.disabled) return;
     if (btn) { btn.disabled = true; btn.textContent = 'PROCESANDO...'; }
 
     try {
-        // ── IDs temporales (proveedor/productos creados offline) ──────
-        if (hasTempIds()) {
-            const names = cart.filter(i => isTemp(i.productId)).map(i => i.name);
-            let msg = '⚠️ Hay datos creados sin conexión que aún no están en el servidor:\n\n';
-            if (isTemp(currentSupp.id)) msg += `• Proveedor "${currentSupp.name}"\n`;
-            if (names.length)           msg += `• ${names.length} producto(s):\n  - ${names.join('\n  - ')}\n`;
-            msg += '\n¿Sincronizar ahora para poder registrar la recepción?\n(Cancelar = guardar la recepción localmente)';
-
-            if (confirm(msg)) {
-                if (await OfflineManager.checkConnection(2)) {
-                    notify('🔄 Sincronizando...');
-                    try {
-                        await OfflineManager.syncPendingReceptions();
-                        // Aplicar al carrito y al proveedor actual los IDs reales (antes se
-                        // omitía y el carrito seguía con temp_, repitiendo este aviso siempre).
-                        const map = OfflineManager.getIdMap();
-                        updateCartAfterSync(map.products, map.suppliers);
-                        await cargarInventario();
-                        await cargarProveedores();
-                    } catch (syncError) {
-                        logger.error('Error en sincronización: ' + syncError.message);
-                        notify('❌ Error al sincronizar: ' + syncError.message, 'error');
-                        return;
-                    }
-                } else {
-                    notify('Sin conexión: la recepción se guardará localmente', 'error');
-                }
-            }
-            // Si sigue habiendo IDs temporales, se registra en modo local (cola de sincronización).
-        }
-
         const { items, reception } = buildReception(invoiceNum, currentSupp);
         logger.info(`Totales: ${reception.total_items} items, $${reception.total_amount.toLocaleString()}`);
 
-        // Con IDs temporales NO se puede llamar al servidor: forzar modo local.
-        const online = !hasTempIds() && await OfflineManager.checkConnection(2);
+        // RPC atómica: registra la recepción y actualiza el stock en una sola transacción.
+        const { data: rpcData, error: rpcError } = await sb.rpc('complete_reception', {
+            p_invoice_number: reception.invoice_number,
+            p_supplier_id:    reception.supplier_id,
+            p_items:          items,
+            p_subtotal:       reception.subtotal,
+            p_total_iva:      reception.total_iva,
+            p_total_amount:   reception.total_amount,
+            p_total_items:    reception.total_items
+        });
 
-        if (online) {
-            // ── MODO ONLINE (RPC atómica) ──────────────────────────────
-            const { data: rpcData, error: rpcError } = await sb.rpc('complete_reception', {
-                p_invoice_number: reception.invoice_number,
-                p_supplier_id:    reception.supplier_id,
-                p_items:          items,
-                p_subtotal:       reception.subtotal,
-                p_total_iva:      reception.total_iva,
-                p_total_amount:   reception.total_amount,
-                p_total_items:    reception.total_items
-            });
-
-            if (rpcError) {
-                if (rpcError.message?.includes('DUPLICATE_INVOICE')) {
-                    vibrate([100, 50, 100, 50, 100]);
-                    notify(`⚠️ La factura #${invoiceNum} ya fue registrada`, 'error');
-                    return;
-                }
-                throw rpcError;
-            }
-
-            logger.success('Recepción #' + rpcData.reception_id + ' registrada en el servidor');
-            vibrate([100, 50, 100]);
-            notify('✅ Recepción registrada exitosamente');
-
-            // El stock ya se actualizó atómicamente en el servidor: recargar en vez de calcular a mano.
-            await cargarInventario();
-
-        } else {
-            // ── MODO LOCAL ────────────────────────────────────────────
-            // PRIMERO se encola la recepción; solo si se guardó se toca el inventario
-            // y se vacía el carrito (antes se vaciaba aunque el guardado fallara).
-            const saved = OfflineManager.savePendingReception(reception);
-
-            if (saved === 'duplicate') {
-                notify(`⚠️ Ya hay una recepción pendiente de esa factura para este proveedor`, 'error');
+        if (rpcError) {
+            if (rpcError.message?.includes('DUPLICATE_INVOICE')) {
+                notify(`⚠️ La factura #${invoiceNum} ya fue registrada`, 'error');
                 return;
             }
-            if (saved !== true) {
-                notify('❌ No se pudo guardar la recepción (¿almacenamiento lleno?). El carrito se conserva.', 'error');
-                return;
-            }
-
-            items.forEach(item => {
-                const product = inventory.find(p => p.id === item.product_id);
-                if (product) {
-                    product.quantity   = (Number(product.quantity) || 0) + item.qty;
-                    product.sale_price = item.sale_price;
-                }
-            });
-            OfflineManager.saveInventory([...inventory]);
-
-            vibrate([100, 50, 100]);
-            notify('🔴 Recepción guardada localmente (pendiente de sincronizar)');
-            updateSyncBadge();
+            throw rpcError;
         }
 
-        // ── Limpiar interfaz ──────────────────────────────────────────
+        logger.success('Recepción #' + rpcData.reception_id + ' registrada en el servidor');
+        notify('✅ Recepción registrada exitosamente');
+
+        // Limpiar la interfaz ya: la recepción quedó guardada aunque falle el refresco del stock.
         cart.length = 0;
         setCurrentSupplier(null);
         invoiceInput.value = '';
         const supplierDisplay = $('supplierDisplay');
         if (supplierDisplay) supplierDisplay.value = '';
-
         clearSession();
         renderCart();
+
+        // El stock ya se actualizó en el servidor: recargar en vez de calcular a mano.
+        try {
+            await cargarInventario();
+        } catch (refreshError) {
+            logger.warn('No se pudo refrescar el inventario: ' + refreshError.message);
+            notify('Recepción guardada, pero no se pudo actualizar el inventario. Recarga la página.', 'error');
+        }
 
     } catch (e) {
         logger.error('Error detallado: ' + e.message);
