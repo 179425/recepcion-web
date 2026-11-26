@@ -24,7 +24,7 @@ import { restoreSession, saveSession } from './js/session.js';
 function updateConnectionStatus(online) {
     const indicator = $('connectionIndicator');
     if (!indicator) return;
-    indicator.textContent = online ? '🟢 En línea' : '🔴 Sin conexión';
+    indicator.textContent = online ? 'En línea' : 'Sin conexión';
     indicator.classList.toggle('offline', !online);
 }
 

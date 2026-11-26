@@ -26,9 +26,9 @@ export function renderCart() {
     if (cart.length === 0) {
         container.innerHTML = `
             <div class="cart-empty">
-                <div style="font-size:48px;margin-bottom:10px">🛒</div>
-                <div style="font-weight:600;margin-bottom:5px">Carrito vacío</div>
-                <div style="font-size:14px">Escanea o busca un producto para comenzar</div>
+                <div class="empty-icon"><svg class="i"><use href="#i-cart"/></svg></div>
+                <strong>Aún no hay productos</strong>
+                <span>Escanea un código o busca un producto para comenzar</span>
             </div>`;
 
         const summary = $('cartSummary');
@@ -62,28 +62,27 @@ export function renderCart() {
                     <span class="cart-item-number">${index + 1}</span>
                     <div>
                         <div class="cart-item-name">${escapeHtml(itemName)}</div>
-                        <div class="cart-item-sale-price">$${itemSalePrice.toLocaleString('es-CO')}</div>
+                        <div class="cart-item-prices">Venta <b>$${itemSalePrice.toLocaleString('es-CO')}</b> · Compra $${itemPurchasePrice.toLocaleString('es-CO')}</div>
                     </div>
                 </div>
                 <div class="cart-item-actions">
-                    <button class="btn-icon btn-edit"   data-action="edit"   title="Editar">✏️</button>
-                    <button class="btn-icon btn-delete" data-action="delete" title="Eliminar">🗑️</button>
+                    <button class="btn-icon btn-edit"   data-action="edit"   title="Editar"   aria-label="Editar producto"><svg class="i"><use href="#i-pencil"/></svg></button>
+                    <button class="btn-icon btn-delete" data-action="delete" title="Eliminar" aria-label="Eliminar producto"><svg class="i"><use href="#i-trash"/></svg></button>
                 </div>
             </div>
 
             <div class="cart-item-details">
-                <div class="detail-box">
-                    <span class="detail-label">COMPRA</span>
-                    <span class="detail-value">$${itemPurchasePrice.toLocaleString('es-CO')}</span>
+                <div class="qty-edit-box">
+                    <button type="button" class="qty-btn" data-action="qty-dec" aria-label="Disminuir cantidad" ${itemQty <= 1 ? 'disabled' : ''}><svg class="i"><use href="#i-minus"/></svg></button>
+                    <div class="qty-box-value">
+                        <span class="qty-display" data-action="edit-qty" title="Toca para escribir la cantidad">${itemQty}</span>
+                        <input type="number" class="qty-edit-input-inline" value="${itemQty}" min="1" inputmode="numeric" style="display:none;">
+                    </div>
+                    <button type="button" class="qty-btn" data-action="qty-inc" aria-label="Aumentar cantidad"><svg class="i"><use href="#i-plus"/></svg></button>
                 </div>
-                <div class="detail-box">
+                <div class="ci-total">
                     <span class="detail-label">${totalLabel}</span>
                     <span class="detail-value detail-subtotal">$${Math.round(itemSubtotal).toLocaleString('es-CO')}</span>
-                </div>
-                <div class="detail-box qty-edit-box" data-action="edit-qty">
-                    <span class="detail-label">CANT.</span>
-                    <span class="detail-value qty-display">${itemQty}</span>
-                    <input type="number" class="qty-edit-input-inline" value="${itemQty}" min="1" style="display:none;">
                 </div>
             </div>
         `;
@@ -127,8 +126,23 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        if (e.target.closest('[data-action="qty-inc"]')) {
+            cart[index].qty = Number(cart[index].qty || 1) + 1;
+            updateSingleCartItem(index, cartItem);
+            return;
+        }
+
+        if (e.target.closest('[data-action="qty-dec"]')) {
+            if (Number(cart[index].qty) > 1) {
+                cart[index].qty = Number(cart[index].qty) - 1;
+                updateSingleCartItem(index, cartItem);
+            }
+            return;
+        }
+
         if (e.target.closest('[data-action="edit-qty"]')) {
             const qtyBox  = e.target.closest('.qty-edit-box');
+            if (!qtyBox) return;
             const display = qtyBox.querySelector('.qty-display');
             const input   = qtyBox.querySelector('.qty-edit-input-inline');
             if (display && input) {
@@ -284,6 +298,9 @@ export function updateSingleCartItem(index, cartItemElement) {
 
     if (qtyDisplay) { qtyDisplay.textContent = item.qty; qtyDisplay.style.display = 'block'; }
     if (qtyInput)   { qtyInput.value = item.qty;         qtyInput.style.display   = 'none';  }
+
+    const decBtn = cartItemElement.querySelector('[data-action="qty-dec"]');
+    if (decBtn) decBtn.disabled = Number(item.qty) <= 1;
 
     const subtotal = cartItemElement.querySelector('.detail-subtotal');
     if (subtotal) {

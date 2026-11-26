@@ -64,7 +64,7 @@ export async function confirmarRecepcion() {
 
     // Evita doble clic mientras la consulta está en curso
     if (btn?.disabled) return;
-    if (btn) { btn.disabled = true; btn.textContent = 'PROCESANDO...'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Procesando…'; }
 
     try {
         const { items, reception } = buildReception(invoiceNum, currentSupp);
@@ -113,6 +113,6 @@ export async function confirmarRecepcion() {
         logger.error('Error detallado: ' + e.message);
         notify('Error al registrar recepción: ' + e.message, 'error');
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '✅ Confirmar'; }
+        if (btn) { btn.disabled = false; btn.textContent = 'Confirmar recepción'; }
     }
 }

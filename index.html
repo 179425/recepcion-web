@@ -3,74 +3,143 @@
 <head>
     <meta charset="utf-8"/>
     <title>SeArys Recepción</title>
-    <meta name="viewport" content="width=device-width,initial-scale=1"/>
+    <meta name="viewport" content="width=1280"/>
+    <meta name="theme-color" content="#4338ca"/>
 </head>
 <body>
 
-<!-- Indicador de estado de conexión -->
-<div id="connectionIndicator" class="conn-indicator" role="status" aria-live="polite">🟢 En línea</div>
+<!-- Íconos (sprite SVG). Se usan con <svg class="i"><use href="#i-nombre"/></svg>, también desde el JS. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7.5"/><path d="m21 21-4.3-4.3"/></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+        <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></symbol>
+        <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+        <symbol id="i-truck" viewBox="0 0 24 24"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2M15 18H9M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.62l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></symbol>
+        <symbol id="i-cart" viewBox="0 0 24 24"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></symbol>
+        <symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+        <symbol id="i-package" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73zM12 22V12M3.3 7 12 12l8.7-5"/></symbol>
+        <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+        <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2zM17 21v-8H7v8M7 3v5h8"/></symbol>
+        <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+    </defs>
+</svg>
 
 <!-- Avisos (toast) -->
 <div id="msgBox" role="status" aria-live="polite"></div>
 
-<div class="tabs" role="tablist">
-    <button id="tabRecepcion" class="tab active" role="tab" aria-selected="true" onclick="switchView('recepcion')">🛒 RECEPCIÓN</button>
-    <button id="tabHistorial" class="tab" role="tab" aria-selected="false" onclick="switchView('historial')">📋 HISTORIAL</button>
-</div>
-
-<div id="viewRecepcion" class="view active">
-    <div class="header">
-        <input type="text" id="invoiceNumber" placeholder="Número de Factura" aria-label="Número de factura" style="margin-bottom:10px">
-        <div style="display:flex;gap:10px">
-            <input type="text" id="supplierDisplay" placeholder="Seleccionar Proveedor" aria-label="Proveedor" readonly
-                   style="flex:1;cursor:pointer;background:#f8fafc" onclick="openSupplierModal()">
-            <input type="text" id="find" placeholder="Buscar o escanear producto..." aria-label="Buscar o escanear producto" autocomplete="off" style="flex:1" oninput="renderProductSearch()">
-        </div>
-        <div id="productSearchResults" style="display:none"></div>
+<!-- Barra superior: marca + navegación + estado de conexión -->
+<header class="appbar">
+    <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><svg class="i"><use href="#i-package"/></svg></span>
+        <span class="brand-name">SeArys <span class="brand-sub">Recepción</span></span>
     </div>
+
+    <nav class="tabs" role="tablist" aria-label="Secciones">
+        <button id="tabRecepcion" class="tab active" role="tab" aria-selected="true" onclick="switchView('recepcion')">
+            <svg class="i"><use href="#i-cart"/></svg><span>Recepción</span>
+        </button>
+        <button id="tabHistorial" class="tab" role="tab" aria-selected="false" onclick="switchView('historial')">
+            <svg class="i"><use href="#i-history"/></svg><span>Historial</span>
+        </button>
+    </nav>
+
+    <div id="connectionIndicator" class="conn-indicator" role="status" aria-live="polite">En línea</div>
+</header>
+
+<!-- ============================================
+     VISTA: RECEPCIÓN
+     ============================================ -->
+<main id="viewRecepcion" class="view active">
+    <section class="header" aria-label="Datos de la recepción">
+        <div class="field">
+            <label for="invoiceNumber">Factura</label>
+            <input type="text" id="invoiceNumber" class="field-input" placeholder="N.º de factura" autocomplete="off">
+        </div>
+
+        <div class="field">
+            <label for="supplierDisplay">Proveedor</label>
+            <div class="input-wrap picker" onclick="openSupplierModal()">
+                <svg class="i lead"><use href="#i-truck"/></svg>
+                <input type="text" id="supplierDisplay" class="field-input" placeholder="Elegir…" readonly>
+                <svg class="i trail"><use href="#i-chevron"/></svg>
+            </div>
+        </div>
+
+        <div class="field field-search">
+            <label for="find">Producto</label>
+            <div class="input-wrap search">
+                <svg class="i lead"><use href="#i-search"/></svg>
+                <input type="text" id="find" class="field-input" placeholder="Buscar o escanear producto…" autocomplete="off" oninput="renderProductSearch()">
+            </div>
+            <div id="productSearchResults" style="display:none"></div>
+        </div>
+    </section>
 
     <div class="cart-container" id="cartContainer"></div>
 
-    <div class="cart-summary" id="cartSummary">
-        <div class="cart-summary-content">
-            <div class="summary-info">
-                <div class="summary-stat">
-                    <span class="summary-stat-label">Items</span>
-                    <span class="summary-stat-value" id="totalItemsLabel">0</span>
-                </div>
-                <div class="summary-stat">
-                    <span class="summary-stat-label">Total</span>
-                    <span class="summary-stat-value total" id="totalLabel">$0</span>
-                </div>
+    <aside class="cart-summary empty-state" id="cartSummary" aria-label="Resumen de la recepción">
+        <div class="summary-info">
+            <div class="summary-stat">
+                <span class="summary-stat-label">Unidades</span>
+                <span class="summary-stat-value" id="totalItemsLabel">0</span>
             </div>
-            <div class="cart-summary-actions">
-                <button class="action-btn btn-supplier" onclick="openSupplierModal()" title="Gestionar proveedores">📦 Proveedor</button>
-                <button class="action-btn btn-product" onclick="openProductModal()" title="Crear nuevo producto">⊕ Producto</button>
-                <button class="action-btn btn-clear" onclick="vaciarCarrito()" title="Limpiar carrito">🗑</button>
-                <button id="confirmBtn" class="action-btn btn-confirm" onclick="confirmarRecepcion()" title="Confirmar recepción">✅ Confirmar</button>
+            <div class="summary-stat total">
+                <span class="summary-stat-label">Total a pagar</span>
+                <span class="summary-stat-value total" id="totalLabel">$0</span>
             </div>
         </div>
-    </div>
-</div>
 
-<div id="viewHistorial" class="view">
-    <div class="history-header">
-        <div class="history-filter-container">
-            <input type="date" id="filterDate" aria-label="Filtrar por fecha" onchange="cargarHistorial(true)">
+        <div class="cart-summary-actions">
+            <button class="action-btn btn-ghost btn-supplier" onclick="openSupplierModal()" title="Gestionar proveedores">
+                <svg class="i"><use href="#i-truck"/></svg><span>Proveedor</span>
+            </button>
+            <button class="action-btn btn-ghost btn-product" onclick="openProductModal()" title="Crear nuevo producto">
+                <svg class="i"><use href="#i-plus"/></svg><span>Producto</span>
+            </button>
+            <button class="action-btn btn-ghost btn-clear" onclick="vaciarCarrito()" title="Vaciar carrito" aria-label="Vaciar carrito">
+                <svg class="i"><use href="#i-trash"/></svg><span class="btn-clear-text">Vaciar</span>
+            </button>
+            <button id="confirmBtn" class="action-btn btn-confirm" onclick="confirmarRecepcion()" title="Confirmar recepción">
+                Confirmar recepción
+            </button>
         </div>
-    </div>
-    <div id="historyList" style="flex:1;overflow-y:auto;padding:16px"></div>
-</div>
+    </aside>
+</main>
+
+<!-- ============================================
+     VISTA: HISTORIAL
+     ============================================ -->
+<main id="viewHistorial" class="view">
+    <section class="history-header">
+        <h2 class="history-title">Recepciones</h2>
+        <div class="history-filter-container">
+            <label for="filterDate" class="sr-only">Filtrar por fecha</label>
+            <div class="input-wrap picker date">
+                <svg class="i lead"><use href="#i-calendar"/></svg>
+                <input type="date" id="filterDate" class="field-input" onchange="cargarHistorial(true)">
+            </div>
+        </div>
+    </section>
+    <div id="historyList"></div>
+</main>
 
 <!-- ============================================
      MODAL: PROVEEDORES
      Escritorio: lista para elegir (izquierda) + formulario de alta (derecha)
+     Móvil: hoja inferior
      ============================================ -->
 <div id="supplierModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="supplierModalTitle">
     <div class="modal-content modal-md">
         <header class="modal-header">
-            <h3 id="supplierModalTitle">👥 Proveedores</h3>
-            <button type="button" class="modal-close" onclick="closeSupplierModal()" aria-label="Cerrar">×</button>
+            <h3 id="supplierModalTitle">Proveedores</h3>
+            <button type="button" class="modal-close" onclick="closeSupplierModal()" aria-label="Cerrar">
+                <svg class="i"><use href="#i-x"/></svg>
+            </button>
         </header>
 
         <div class="modal-body supplier-layout">
@@ -79,7 +148,10 @@
                     <h4>Seleccionar proveedor</h4>
                     <span id="suppliersCount" class="muted"></span>
                 </div>
-                <input type="text" id="searchSupplier" class="field-input" placeholder="Buscar proveedor..." aria-label="Buscar proveedor" autocomplete="off" oninput="renderSuppliers()">
+                <div class="input-wrap search">
+                    <svg class="i lead"><use href="#i-search"/></svg>
+                    <input type="text" id="searchSupplier" class="field-input" placeholder="Buscar proveedor…" aria-label="Buscar proveedor" autocomplete="off" oninput="renderSuppliers()">
+                </div>
                 <div id="suppliersList" class="suppliers-list"></div>
             </section>
 
@@ -88,12 +160,22 @@
                     <h4>Nuevo proveedor</h4>
                 </div>
                 <div class="field">
-                    <label for="newSupplierName">Nombre *</label>
-                    <input type="text" id="newSupplierName" class="field-input" placeholder="Ej: Distribuidora El Sol" autocomplete="off">
+                    <label for="newSupplierName">Nombre de la empresa *</label>
+                    <input type="text" id="newSupplierName" class="field-input" placeholder="Ej: Distribuidora El Sol S.A.S." autocomplete="off">
                 </div>
                 <div class="field">
-                    <label for="newSupplierPhone">Teléfono <span class="optional">(opcional)</span></label>
-                    <input type="tel" id="newSupplierPhone" class="field-input" placeholder="300 000 0000" autocomplete="off">
+                    <label for="newSupplierNit">NIT <span class="optional">(opcional)</span></label>
+                    <input type="text" id="newSupplierNit" class="field-input" placeholder="900.123.456-7" autocomplete="off">
+                </div>
+                <div class="field-stack">
+                    <div class="field">
+                        <label for="newSupplierPhone">Teléfono <span class="optional">(opcional)</span></label>
+                        <input type="tel" id="newSupplierPhone" class="field-input" placeholder="300 000 0000" autocomplete="off">
+                    </div>
+                    <div class="field">
+                        <label for="newSupplierEmail">Correo <span class="optional">(opcional)</span></label>
+                        <input type="email" id="newSupplierEmail" class="field-input" placeholder="ventas@empresa.com" autocomplete="off">
+                    </div>
                 </div>
                 <button type="submit" id="saveSupplierBtn" class="action-btn btn-confirm supplier-save">Crear proveedor</button>
                 <p class="hint">Al crearlo queda seleccionado para esta recepción.</p>
@@ -105,13 +187,16 @@
 <!-- ============================================
      MODAL: CALCULADORA DE PRECIOS / PRODUCTO
      Escritorio: datos a la izquierda, resultado en vivo a la derecha.
+     Móvil: el resultado queda fijo arriba mientras se escribe.
      Enter guarda, Esc cierra.
      ============================================ -->
 <div id="productModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="productModalTitle">
     <form class="modal-content modal-lg" novalidate onsubmit="event.preventDefault(); crearProducto()">
         <header class="modal-header">
             <h3 id="productModalTitle">💰 Calculadora de Precios</h3>
-            <button type="button" class="modal-close" onclick="closeProductModal()" aria-label="Cerrar">×</button>
+            <button type="button" class="modal-close" onclick="closeProductModal()" aria-label="Cerrar">
+                <svg class="i"><use href="#i-x"/></svg>
+            </button>
         </header>
 
         <div class="modal-body product-layout">
@@ -125,13 +210,13 @@
                         </div>
                         <div class="field">
                             <label for="newProductBarcode">Código de barras</label>
-                            <input type="text" id="newProductBarcode" class="field-input" placeholder="Escanea o escribe el código" autocomplete="off">
+                            <input type="text" id="newProductBarcode" class="field-input" placeholder="Escanea o escribe" autocomplete="off">
                         </div>
                     </div>
                 </section>
 
                 <section class="card card-cost">
-                    <h4 class="card-title">📦 Costo</h4>
+                    <h4 class="card-title">Costo</h4>
                     <div class="field-grid">
                         <div class="field">
                             <label for="totalFacturado">Total facturado *</label>
@@ -147,7 +232,7 @@
                 </section>
 
                 <section class="card card-tax">
-                    <h4 class="card-title">📊 Impuestos</h4>
+                    <h4 class="card-title">Impuestos</h4>
                     <div class="field-grid">
                         <div class="field">
                             <label for="ivaRate">IVA</label>
@@ -165,7 +250,7 @@
                 </section>
 
                 <section class="card card-profit">
-                    <h4 class="card-title">💵 Utilidad</h4>
+                    <h4 class="card-title">Utilidad</h4>
                     <div class="field-grid">
                         <div class="field">
                             <label for="utilidadRate">Utilidad *</label>
@@ -178,7 +263,11 @@
             </div>
 
             <aside class="product-result" aria-label="Resultado del cálculo" aria-live="polite">
-                <h4 class="result-title">Resultado</h4>
+                <div class="result-final">
+                    <span class="result-final-label">Precio de venta final</span>
+                    <strong id="precioVentaFinal">$0</strong>
+                    <span class="result-final-note">Redondeado a la centena</span>
+                </div>
                 <dl class="result-rows">
                     <div class="result-row">
                         <dt>Costo unitario</dt>
@@ -197,18 +286,13 @@
                         <dd id="utilidadUnidad">$0</dd>
                     </div>
                 </dl>
-                <div class="result-final">
-                    <span class="result-final-label">Precio de venta final</span>
-                    <strong id="precioVentaFinal">$0</strong>
-                    <span class="result-final-note">Redondeado a la centena</span>
-                </div>
             </aside>
         </div>
 
         <footer class="modal-footer">
             <span class="footer-hint"><kbd>Enter</kbd> guarda · <kbd>Esc</kbd> cierra</span>
             <button type="button" class="btn-secondary" onclick="closeProductModal()">Cancelar</button>
-            <button type="submit" id="saveProductBtn" class="action-btn btn-confirm modal-save">💾 Guardar producto</button>
+            <button type="submit" id="saveProductBtn" class="action-btn btn-confirm modal-save">Guardar producto</button>
         </footer>
     </form>
 </div>

@@ -55,7 +55,7 @@ export function renderSuppliers() {
     clearTimeout(supplierSearchTimeout);
     supplierSearchTimeout = setTimeout(() => {
         const search   = norm($('searchSupplier')?.value);
-        const filtered = suppliers.filter(s => norm(s.name).includes(search));
+        const filtered = suppliers.filter(s => norm(s.name).includes(search) || norm(s.nit).includes(search));
 
         const count = $('suppliersCount');
         if (count) count.textContent = `${filtered.length} de ${suppliers.length}`;
@@ -77,7 +77,11 @@ export function renderSuppliers() {
 
             div.innerHTML = `
                 <div class="supplier-name">${escapeHtml(s.name)}</div>
-                ${s.contact_phone ? `<div class="supplier-phone">📞 ${escapeHtml(s.contact_phone)}</div>` : ''}
+                ${(s.nit || s.contact_phone || s.email) ? `<div class="supplier-phone">${[
+                    s.nit           ? 'NIT ' + escapeHtml(s.nit) : '',
+                    s.contact_phone ? '📞 ' + escapeHtml(s.contact_phone) : '',
+                    s.email         ? '✉ ' + escapeHtml(s.email) : ''
+                ].filter(Boolean).join(' · ')}</div>` : ''}
             `;
             fragment.appendChild(div);
         });
@@ -105,9 +109,16 @@ export function selectSupplier(supplier) {
 // CREAR PROVEEDOR
 // ============================================
 
+function clearCreateForm() {
+    ['newSupplierName', 'newSupplierNit', 'newSupplierPhone', 'newSupplierEmail']
+        .forEach(id => { const el = $(id); if (el) el.value = ''; });
+}
+
 export async function crearProveedor() {
     const nameInput  = $('newSupplierName');
     const phoneInput = $('newSupplierPhone');
+    const nitInput   = $('newSupplierNit');
+    const emailInput = $('newSupplierEmail');
     const saveBtn    = $('saveSupplierBtn');
 
     if (!nameInput) { logger.error('Input de nombre no encontrado'); return; }
@@ -115,14 +126,20 @@ export async function crearProveedor() {
 
     const name          = nameInput.value.trim();
     const contact_phone = phoneInput?.value.trim() || '';
+    const nit           = nitInput?.value.trim() || '';
+    const email         = emailInput?.value.trim() || '';
 
-    if (!name) { notify('Pon un nombre', 'error'); nameInput.focus(); return; }
+    if (!name) { notify('Escribe el nombre de la empresa', 'error'); nameInput.focus(); return; }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        notify('El correo no parece válido', 'error'); emailInput.focus(); return;
+    }
 
     // Evitar duplicados (sin distinguir mayúsculas/tildes): se selecciona el existente
-    const dup = suppliers.find(s => norm(s.name) === norm(name));
+    const nitKey = nit.replace(/[^0-9A-Za-z]/g, '').toLowerCase();
+    const dup = suppliers.find(s => norm(s.name) === norm(name) ||
+        (nitKey && String(s.nit ?? '').replace(/[^0-9A-Za-z]/g, '').toLowerCase() === nitKey));
     if (dup) {
-        nameInput.value = '';
-        if (phoneInput) phoneInput.value = '';
+        clearCreateForm();
         notify('Ese proveedor ya existe, quedó seleccionado');
         selectSupplier(dup);
         return;
@@ -135,14 +152,15 @@ export async function crearProveedor() {
     try {
         const newSupplier = { name };
         if (contact_phone) newSupplier.contact_phone = contact_phone;
+        if (nit)           newSupplier.nit           = nit;
+        if (email)         newSupplier.email         = email;
 
         const { data, error } = await sb.from('suppliers').insert(newSupplier).select().single();
         if (error) throw error;
 
         notify('✅ Proveedor creado exitosamente');
 
-        nameInput.value = '';
-        if (phoneInput) phoneInput.value = '';
+        clearCreateForm();
 
         suppliers.push(data);
         suppliers.sort(byName);

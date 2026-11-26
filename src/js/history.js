@@ -62,7 +62,7 @@ const HistoryTemplates = {
                         <div class="hc-supplier">${escapeHtml(r.suppliers?.name || 'N/A')}</div>
                         <div class="hc-total">$${total}</div>
                     </div>
-                    <div class="hc-arrow">▼</div>
+                    <div class="hc-arrow"><svg class="i"><use href="#i-chevron"/></svg></div>
                 </div>
                 <div class="hc-products" id="products-${escapeHtml(r.id)}"></div>
             </div>
@@ -83,13 +83,13 @@ const HistoryTemplates = {
     },
 
     loading: () => '<div class="h-loading">Cargando...</div>',
-    empty:   () => '<div class="h-empty">🔭<br>Sin recepciones</div>',
-    error:   () => '<div class="h-error">⚠️<br>Error al cargar</div>',
+    empty:   () => '<div class="h-empty"><div class="empty-icon"><svg class="i"><use href="#i-inbox"/></svg></div><strong>Sin recepciones</strong><span>No hay registros para esta fecha</span></div>',
+    error:   () => '<div class="h-error"><div class="empty-icon"><svg class="i"><use href="#i-x"/></svg></div><strong>Error al cargar</strong><span>Revisa tu conexión e inténtalo de nuevo</span></div>',
 
     loadMoreButton() {
         const btn = document.createElement('button');
         btn.className   = 'h-load-more';
-        btn.textContent = '📥 Cargar más';
+        btn.textContent = 'Cargar más';
         btn.onclick     = handleLoadMore;
         return btn;
     }
