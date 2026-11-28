@@ -522,10 +522,14 @@ input[readonly] { cursor: pointer; }
     font-size: 12px; font-weight: 600; color: var(--ink-3);
 }
 .code-badge.assigned { border-style: solid; border-color: #c7d2fe; background: var(--brand-50); color: var(--brand); font-weight: 800; font-variant-numeric: tabular-nums; }
-.code-rows-head, .code-row { display: grid; grid-template-columns: 112px minmax(0, 1fr) 96px 38px; gap: 8px; align-items: center; }
+.code-rows-head, .code-row { display: grid; grid-template-columns: 104px minmax(0, 1fr) 92px 124px 38px; gap: 8px; align-items: center; }
 .code-rows-head { padding: 0 2px; font-size: 11px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--ink-3); }
 .code-rows-head:has(+ .extra-codes:empty) { display: none; }
-.extra-codes { display: flex; flex-direction: column; gap: 8px; }
+.extra-codes { display: flex; flex-direction: column; gap: 12px; }
+.code-hint { grid-column: 1 / -1; margin-top: -2px; padding-left: 2px; font-size: 12.5px; color: var(--ink-3); }
+.code-hint:empty { display: none; }
+.code-hint.good { color: var(--ok); font-weight: 600; }
+.code-hint.warn { color: var(--warn); font-weight: 600; }
 .code-row select {
     appearance: none; -webkit-appearance: none;
     width: 100%; min-height: var(--tap); border: 1px solid var(--line-2); border-radius: var(--r-md); color: var(--ink);

@@ -214,6 +214,10 @@ begin
     end if;
 end $$;
 
+-- Precio de venta de la presentación (ej. caja de 12 = $13.000 en vez de 12 × $1.300).
+-- Si queda vacío, se vende a: unidades × precio de la unidad.
+alter table public.product_codes add column if not exists price numeric(14,2) check (price is null or price >= 0);
+
 create unique index if not exists product_codes_code_uq on public.product_codes (lower(code));
 create index        if not exists product_codes_product_idx on public.product_codes (product_id);
 

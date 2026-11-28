@@ -169,7 +169,7 @@ export function renderProductSearch() {
                 <div class="search-item-meta">
                     Stock: ${escapeHtml(p.quantity ?? 0)} | Precio: $${price}
                     ${p.has_iva ? ' <span class="tag-iva">+IVA</span>' : ''}
-                    ${hit ? ` <span class="tag-pack">${escapeHtml(CODE_KINDS[hit.kind] || hit.kind)} ×${units}</span>` : ''}
+                    ${hit ? ` <span class="tag-pack">${escapeHtml(CODE_KINDS[hit.kind] || hit.kind)} ×${units}${hit.price > 0 ? ' · $' + Number(hit.price).toLocaleString('es-CO') : ''}</span>` : ''}
                 </div>
             `;
             resultsDiv.appendChild(div);
@@ -232,22 +232,61 @@ export function addCodeRow(data = {}) {
         <select class="field-input code-kind" aria-label="Tipo de código">
             ${Object.entries(CODE_KINDS).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
         </select>
-        <input type="text" class="field-input code-value" placeholder="Escanea o escribe el código" autocomplete="off" aria-label="Código">
+        <input type="text" class="field-input code-value" placeholder="Código de barras" autocomplete="off" aria-label="Código">
         <div class="input-wrap suffix">
-            <input type="number" class="field-input num code-units" min="1" step="1" inputmode="numeric" placeholder="24" aria-label="Unidades que contiene">
+            <input type="number" class="field-input num code-units" min="1" step="1" inputmode="numeric" placeholder="12" aria-label="Unidades que contiene">
             <span>un.</span>
+        </div>
+        <div class="input-wrap prefix">
+            <span>$</span>
+            <input type="number" class="field-input num code-price" min="0" step="any" inputmode="decimal" placeholder="Precio" aria-label="Precio de venta de la presentación">
         </div>
         <button type="button" class="btn-icon btn-delete" aria-label="Quitar código" title="Quitar">
             <svg class="i"><use href="#i-x"/></svg>
-        </button>`;
+        </button>
+        <div class="code-hint" aria-live="polite"></div>`;
 
     row.querySelector('.code-kind').value  = CODE_KINDS[data.kind] ? data.kind : 'caja';
     row.querySelector('.code-value').value = data.code ?? '';
     row.querySelector('.code-units').value = data.units ?? '';
+    row.querySelector('.code-price').value = data.price ?? '';
     row.querySelector('.btn-delete').onclick = () => row.remove();
+    row.addEventListener('input', refreshPackSavings);
 
     list.appendChild(row);
+    refreshPackSavings();
     if (!data.code) row.querySelector('.code-value').focus();
+}
+
+/** Bajo cada presentación: precio por unidad y cuánto se ahorra frente a comprar sueltas. */
+function refreshPackSavings() {
+    const unitPrice = calcPrices(readCalcInputs()).precioVentaFinal || 0;
+    const money = (n) => `$${Math.round(n).toLocaleString('es-CO')}`;
+
+    document.querySelectorAll('#extraCodes .code-row').forEach(row => {
+        const hint  = row.querySelector('.code-hint');
+        const units = Math.floor(Number(row.querySelector('.code-units').value)) || 0;
+        const price = Number(row.querySelector('.code-price').value);
+        hint.className = 'code-hint';
+
+        if (!units) { hint.textContent = ''; return; }
+        if (!(price > 0)) {
+            hint.textContent = unitPrice > 0
+                ? `Sin precio: se venderá a ${units} × ${money(unitPrice)} = ${money(unitPrice * units)}`
+                : '';
+            return;
+        }
+
+        let text = `Equivale a ${money(price / units)} c/u`;
+        if (unitPrice > 0) {
+            const full = unitPrice * units;
+            const save = (1 - price / full) * 100;
+            if (save > 0.05)       { text += ` · ahorro de ${save.toFixed(1)}% frente a ${money(full)} por unidades`; hint.classList.add('good'); }
+            else if (save < -0.05) { text = `⚠ Más caro que ${units} unidades sueltas (${money(full)})`; hint.classList.add('warn'); }
+            else                   { text += ' · igual que por unidades'; }
+        }
+        hint.textContent = text;
+    });
 }
 
 function setCodeRows(codes) {
@@ -264,11 +303,14 @@ function readCodeRows() {
         const code  = el.querySelector('.code-value').value.trim();
         const rawU  = el.querySelector('.code-units').value.trim();
         const kind  = el.querySelector('.code-kind').value;
-        if (!code && !rawU) continue;
+        const rawP  = el.querySelector('.code-price').value.trim();
+        if (!code && !rawU && !rawP) continue;
         if (!code) return { rows, error: 'Escribe el código de la fila de ' + (CODE_KINDS[kind] || kind).toLowerCase() };
         const units = Math.floor(Number(rawU));
         if (!(units >= 1)) return { rows, error: `Indica cuántas unidades trae el código ${code}` };
-        rows.push({ kind, code, units });
+        const price = rawP === '' ? null : Number(rawP);
+        if (price !== null && !(price >= 0)) return { rows, error: `El precio del código ${code} no es válido` };
+        rows.push({ kind, code, units, price });
     }
     return { rows, error: '' };
 }
@@ -292,7 +334,7 @@ async function syncCodes(productId, rows) {
     if (del.error) throw del.error;
     if (rows.length === 0) return [];
     const { data, error } = await sb.from('product_codes')
-        .insert(rows.map(r => ({ product_id: productId, kind: r.kind, code: r.code, units: r.units })))
+        .insert(rows.map(r => ({ product_id: productId, kind: r.kind, code: r.code, units: r.units, price: r.price })))
         .select();
     if (error) throw error;
     return data || [];
@@ -341,6 +383,7 @@ export function calcularPrecios() {
     set('costoConImpuestos', money(r.costoConImpuestos));
     set('utilidadUnidad',    money(r.utilidadUnidad));
     set('precioVentaFinal',  money(r.precioVentaFinal));
+    refreshPackSavings();
 }
 
 // ============================================
