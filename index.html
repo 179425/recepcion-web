@@ -203,16 +203,29 @@
             <div class="product-inputs">
                 <section class="card">
                     <h4 class="card-title">Datos del producto</h4>
-                    <div class="field-grid">
-                        <div class="field">
-                            <label for="newProductName">Nombre *</label>
-                            <input type="text" id="newProductName" class="field-input" autocomplete="off">
-                        </div>
-                        <div class="field">
-                            <label for="newProductBarcode">Código de barras</label>
-                            <input type="text" id="newProductBarcode" class="field-input" placeholder="Escanea o escribe" autocomplete="off">
-                        </div>
+                    <div class="field">
+                        <label for="newProductName">Nombre *</label>
+                        <input type="text" id="newProductName" class="field-input" autocomplete="off">
                     </div>
+                </section>
+
+                <section class="card card-codes">
+                    <div class="card-title-row">
+                        <h4 class="card-title">Códigos</h4>
+                        <span id="internalCodeBadge" class="code-badge">Código interno: se asigna al guardar</span>
+                    </div>
+                    <div class="field">
+                        <label for="newProductBarcode">Código de unidad (barras)</label>
+                        <input type="text" id="newProductBarcode" class="field-input" placeholder="Escanea o escribe" autocomplete="off">
+                    </div>
+
+                    <div class="code-rows-head" aria-hidden="true">
+                        <span>Tipo</span><span>Código</span><span>Contiene</span><span></span>
+                    </div>
+                    <div id="extraCodes" class="extra-codes"></div>
+                    <button type="button" class="btn-link" onclick="addCodeRow()">
+                        <svg class="i"><use href="#i-plus"/></svg> Agregar código de caja, display…
+                    </button>
                 </section>
 
                 <section class="card card-cost">

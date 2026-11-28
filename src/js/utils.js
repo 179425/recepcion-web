@@ -86,3 +86,8 @@ export function switchView(view) {
 
     if (isHistory && _cargarHistorial) _cargarHistorial(true);
 }
+
+/** Código interno consecutivo con ceros a la izquierda: 12 → "00012". */
+export function formatInternalCode(n) {
+    return n === null || n === undefined || n === '' ? '' : String(n).padStart(5, '0');
+}

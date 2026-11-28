@@ -1,7 +1,7 @@
 // ============================================
 // CART.JS - MÓDULO ES6
 // ============================================
-import { $, logger, notify, escapeHtml } from './utils.js';
+import { $, logger, notify, escapeHtml, formatInternalCode } from './utils.js';
 import { cart, inventory } from './config.js';
 import { calcItemAmounts, impliedUtilidad } from './pricing.js';
 import { saveSession } from './session.js';
@@ -62,7 +62,7 @@ export function renderCart() {
                     <span class="cart-item-number">${index + 1}</span>
                     <div>
                         <div class="cart-item-name">${escapeHtml(itemName)}</div>
-                        <div class="cart-item-prices">Venta <b>$${itemSalePrice.toLocaleString('es-CO')}</b> · Compra $${itemPurchasePrice.toLocaleString('es-CO')}</div>
+                        <div class="cart-item-prices">${item.internalCode != null ? `<span class="cart-item-code" title="Código interno">${formatInternalCode(item.internalCode)}</span>` : ''}Venta <b>$${itemSalePrice.toLocaleString('es-CO')}</b> · Compra $${itemPurchasePrice.toLocaleString('es-CO')}</div>
                     </div>
                 </div>
                 <div class="cart-item-actions">
@@ -238,7 +238,10 @@ export function updateCartSummary() {
 // AGREGAR AL CARRITO
 // ============================================
 
-export function agregarAlCarrito(productId) {
+/** Agrega un producto. `qty` > 1 cuando se escanea el código de una caja o display
+ *  (se suman las unidades que trae). */
+export function agregarAlCarrito(productId, qty = 1) {
+    qty = Math.max(1, Math.floor(Number(qty)) || 1);
     const product = inventory.find(p => p.id === productId);
 
     if (!product) {
@@ -250,7 +253,7 @@ export function agregarAlCarrito(productId) {
     const existingIndex = cart.findIndex(item => item.productId === productId);
 
     if (existingIndex !== -1) {
-        cart[existingIndex].qty++;
+        cart[existingIndex].qty = Number(cart[existingIndex].qty || 0) + qty;
         const cartItem = document.querySelector(`.cart-item[data-index="${existingIndex}"]`);
         if (cartItem) {
             updateSingleCartItem(existingIndex, cartItem);
@@ -260,6 +263,7 @@ export function agregarAlCarrito(productId) {
     } else {
         cart.push({
             productId:     product.id,
+            internalCode:  product.internal_code ?? null,
             name:          product.name,
             purchasePrice: product.purchase_price || 0,
             salePrice:     product.sale_price     || 0,
@@ -269,7 +273,7 @@ export function agregarAlCarrito(productId) {
             ivaRate:       Number(product.iva_rate)       || 0,
             extraTaxRate:  Number(product.extra_tax_rate) || 0,
             utilidadRate:  Number(product.profit_rate)    || 0,
-            qty:           1
+            qty
         });
         renderCart();
     }
@@ -346,6 +350,8 @@ export function editCartItem(index) {
         impliedUtilidad(item.purchasePrice, item.salePrice, item.ivaRate, item.extraTaxRate) || 0;
 
     modal.dataset.editIndex = index;
+    // products.js escucha este evento para cargar el código interno y los códigos relacionados
+    window.dispatchEvent(new CustomEvent('product-edit', { detail: { productId: item.productId } }));
 
     const modalTitle = modal.querySelector('h3');
     if (modalTitle) modalTitle.textContent = '✏️ Editar Producto';

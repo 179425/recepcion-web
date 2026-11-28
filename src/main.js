@@ -10,7 +10,7 @@ import { inventory } from './js/config.js';
 import { renderCart, agregarAlCarrito, vaciarCarrito } from './js/cart.js';
 import { cargarInventario, renderProductSearch, cancelProductSearch,
          openProductModal, closeProductModal,
-         calcularPrecios, crearProducto } from './js/products.js';
+         calcularPrecios, crearProducto, addCodeRow, findByCode, CODE_KINDS } from './js/products.js';
 import { cargarProveedores, openSupplierModal, closeSupplierModal,
          renderSuppliers, crearProveedor } from './js/suppliers.js';
 import { confirmarRecepcion } from './js/reception.js';
@@ -73,7 +73,7 @@ Object.assign(window, {
     // Recepción y carrito
     confirmarRecepcion, vaciarCarrito, renderProductSearch,
     // Productos
-    openProductModal, closeProductModal, calcularPrecios, crearProducto,
+    openProductModal, closeProductModal, calcularPrecios, crearProducto, addCodeRow,
     // Proveedores
     openSupplierModal, closeSupplierModal, renderSuppliers, crearProveedor,
     // Historial y navegación
@@ -100,10 +100,14 @@ function setupBarcodeReader() {
 
         cancelProductSearch();   // descarta la búsqueda pendiente del último carácter
 
-        const product = inventory.find(p => p.barcode && String(p.barcode) === code);
+        // Código de unidad, de caja/display/paquete o interno
+        const hit = findByCode(code);
 
-        if (product) {
-            agregarAlCarrito(product.id);
+        if (hit) {
+            agregarAlCarrito(hit.product.id, hit.units);
+            if (hit.units > 1) {
+                notify(`📦 ${CODE_KINDS[hit.kind] || hit.kind} ×${hit.units}: ${hit.units} unidades de ${hit.product.name}`);
+            }
             findInput.value = '';
             return;
         }

@@ -1,7 +1,7 @@
 // ============================================
 // PRODUCTS.JS - MÓDULO ES6
 // ============================================
-import { $, logger, notify, escapeHtml, requireOnline } from './utils.js';
+import { $, logger, notify, escapeHtml, requireOnline, formatInternalCode } from './utils.js';
 import { sb, inventory, cart } from './config.js';
 import { renderCart, agregarAlCarrito, setCalcularPrecios } from './cart.js';
 import { calcPrices } from './pricing.js';
@@ -32,9 +32,67 @@ export async function cargarInventario() {
         if (data.length < PAGE) break;
     }
 
+    await attachCodes(all);
+
     inventory.length = 0;
     inventory.push(...all.sort(byName));
     return inventory;
+}
+
+/** Descarga los códigos relacionados (caja, display…) y los cuelga de cada producto en `p.codes`.
+ *  Si la tabla aún no existe (falta correr el SQL) la app sigue funcionando sin ellos. */
+async function attachCodes(products) {
+    const byProduct = new Map();
+    try {
+        for (let from = 0; ; from += PAGE) {
+            const { data, error } = await sb.from('product_codes').select('*').range(from, from + PAGE - 1);
+            if (error) throw error;
+            (data || []).forEach(c => {
+                const k = String(c.product_id);
+                if (!byProduct.has(k)) byProduct.set(k, []);
+                byProduct.get(k).push(c);
+            });
+            if (!data || data.length < PAGE) break;
+        }
+    } catch (e) {
+        logger.warn('No se pudieron cargar los códigos relacionados: ' + (e.message || e));
+    }
+    products.forEach(p => { p.codes = byProduct.get(String(p.id)) || []; });
+}
+
+// ============================================
+// CÓDIGOS (unidad, caja, display, interno)
+// ============================================
+
+export const CODE_KINDS = { caja: 'Caja', display: 'Display', paquete: 'Paquete', otro: 'Otro' };
+
+/** Busca por código exacto: de barras (unidad), de caja/display/etc. o interno.
+ *  Devuelve el producto y cuántas unidades representa ese código. */
+export function findByCode(raw) {
+    const code = String(raw ?? '').trim();
+    if (!code) return null;
+    const k = norm(code);
+
+    const unit = inventory.find(p => p.barcode && norm(p.barcode) === k);
+    if (unit) return { product: unit, units: 1, kind: 'unidad' };
+
+    for (const p of inventory) {
+        const c = (p.codes || []).find(c => norm(c.code) === k);
+        if (c) return { product: p, units: Number(c.units) || 1, kind: c.kind };
+    }
+
+    if (/^\d+$/.test(code)) {
+        const p = inventory.find(p => p.internal_code != null && Number(p.internal_code) === Number(code));
+        if (p) return { product: p, units: 1, kind: 'interno' };
+    }
+    return null;
+}
+
+/** ¿Ese código ya lo usa otro producto? (barras, caja, display…) */
+function codeTaken(code, exceptId) {
+    const k = norm(code);
+    return inventory.some(p => p.id !== exceptId &&
+        ((p.barcode && norm(p.barcode) === k) || (p.codes || []).some(c => norm(c.code) === k)));
 }
 
 // ============================================
@@ -76,7 +134,9 @@ export function renderProductSearch() {
 
         // Sin tildes/mayúsculas y por palabras sueltas en cualquier orden ("coca 400")
         const filtered = inventory.filter(p => {
-            const hay = norm(p.name) + ' ' + String(p.barcode ?? '');
+            const hay = norm(p.name) + ' ' + String(p.barcode ?? '') + ' ' +
+                formatInternalCode(p.internal_code) + ' ' + String(p.internal_code ?? '') + ' ' +
+                (p.codes || []).map(c => norm(c.code)).join(' ');
             return tokens.every(t => hay.includes(t));
         });
 
@@ -88,11 +148,15 @@ export function renderProductSearch() {
         resultsDiv.style.display = 'block';
         resultsDiv.innerHTML     = '';
 
+        const typed = norm(findInput.value.trim());
         filtered.slice(0, 8).forEach(p => {
+            // Si lo escrito es exactamente el código de una caja/display, se agregan sus unidades
+            const hit = (p.codes || []).find(c => norm(c.code) === typed);
+            const units = hit ? Number(hit.units) || 1 : 1;
             const div = document.createElement('div');
             div.className = 'search-item';
             div.onclick = () => {
-                agregarAlCarrito(p.id);
+                agregarAlCarrito(p.id, units);
                 findInput.value = '';
                 hideSearchResults();
                 findInput.focus();      // listo para el siguiente producto
@@ -101,10 +165,11 @@ export function renderProductSearch() {
             const price = Number(p.sale_price || 0).toLocaleString('es-CO');
 
             div.innerHTML = `
-                <div class="search-item-name">${escapeHtml(p.name ?? 'Sin nombre')}</div>
+                <div class="search-item-name">${p.internal_code != null ? `<span class="code-chip">${formatInternalCode(p.internal_code)}</span>` : ''}${escapeHtml(p.name ?? 'Sin nombre')}</div>
                 <div class="search-item-meta">
                     Stock: ${escapeHtml(p.quantity ?? 0)} | Precio: $${price}
                     ${p.has_iva ? ' <span class="tag-iva">+IVA</span>' : ''}
+                    ${hit ? ` <span class="tag-pack">${escapeHtml(CODE_KINDS[hit.kind] || hit.kind)} ×${units}</span>` : ''}
                 </div>
             `;
             resultsDiv.appendChild(div);
@@ -136,7 +201,109 @@ export function limpiarModalProducto() {
 
     ['costoUnitario', 'totalImpuestos', 'costoConImpuestos', 'utilidadUnidad',
      'precioVentaFinal'].forEach(id => { const el = $(id); if (el) el.textContent = '$0'; });
+
+    setCodeRows([]);
+    setInternalBadge(null);
 }
+
+// ============================================
+// FILAS DE CÓDIGOS RELACIONADOS (caja, display…)
+// ============================================
+
+function setInternalBadge(product) {
+    const el = $('internalCodeBadge');
+    if (!el) return;
+    if (product && product.internal_code != null) {
+        el.textContent = 'Código interno ' + formatInternalCode(product.internal_code);
+        el.classList.add('assigned');
+    } else {
+        el.textContent = product ? '' : 'Código interno: se asigna al guardar';
+        el.classList.remove('assigned');
+    }
+}
+
+export function addCodeRow(data = {}) {
+    const list = $('extraCodes');
+    if (!list) return;
+
+    const row = document.createElement('div');
+    row.className = 'code-row';
+    row.innerHTML = `
+        <select class="field-input code-kind" aria-label="Tipo de código">
+            ${Object.entries(CODE_KINDS).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
+        </select>
+        <input type="text" class="field-input code-value" placeholder="Escanea o escribe el código" autocomplete="off" aria-label="Código">
+        <div class="input-wrap suffix">
+            <input type="number" class="field-input num code-units" min="1" step="1" inputmode="numeric" placeholder="24" aria-label="Unidades que contiene">
+            <span>un.</span>
+        </div>
+        <button type="button" class="btn-icon btn-delete" aria-label="Quitar código" title="Quitar">
+            <svg class="i"><use href="#i-x"/></svg>
+        </button>`;
+
+    row.querySelector('.code-kind').value  = CODE_KINDS[data.kind] ? data.kind : 'caja';
+    row.querySelector('.code-value').value = data.code ?? '';
+    row.querySelector('.code-units').value = data.units ?? '';
+    row.querySelector('.btn-delete').onclick = () => row.remove();
+
+    list.appendChild(row);
+    if (!data.code) row.querySelector('.code-value').focus();
+}
+
+function setCodeRows(codes) {
+    const list = $('extraCodes');
+    if (!list) return;
+    list.innerHTML = '';
+    (codes || []).forEach(c => addCodeRow(c));
+}
+
+/** Lee las filas del formulario. Ignora las vacías; devuelve { rows, error }. */
+function readCodeRows() {
+    const rows = [];
+    for (const el of document.querySelectorAll('#extraCodes .code-row')) {
+        const code  = el.querySelector('.code-value').value.trim();
+        const rawU  = el.querySelector('.code-units').value.trim();
+        const kind  = el.querySelector('.code-kind').value;
+        if (!code && !rawU) continue;
+        if (!code) return { rows, error: 'Escribe el código de la fila de ' + (CODE_KINDS[kind] || kind).toLowerCase() };
+        const units = Math.floor(Number(rawU));
+        if (!(units >= 1)) return { rows, error: `Indica cuántas unidades trae el código ${code}` };
+        rows.push({ kind, code, units });
+    }
+    return { rows, error: '' };
+}
+
+/** Valida repetidos dentro del formulario y contra los demás productos. */
+function validateCodes(barcode, rows, exceptId) {
+    const seen = new Set(barcode ? [norm(barcode)] : []);
+    for (const r of rows) {
+        const k = norm(r.code);
+        if (seen.has(k)) return `El código ${r.code} está repetido en este producto`;
+        seen.add(k);
+    }
+    const all = [barcode, ...rows.map(r => r.code)].filter(Boolean);
+    for (const c of all) if (codeTaken(c, exceptId)) return `El código ${c} ya pertenece a otro producto`;
+    return '';
+}
+
+/** Reemplaza los códigos relacionados del producto en la base de datos. */
+async function syncCodes(productId, rows) {
+    const del = await sb.from('product_codes').delete().eq('product_id', productId);
+    if (del.error) throw del.error;
+    if (rows.length === 0) return [];
+    const { data, error } = await sb.from('product_codes')
+        .insert(rows.map(r => ({ product_id: productId, kind: r.kind, code: r.code, units: r.units })))
+        .select();
+    if (error) throw error;
+    return data || [];
+}
+
+// Al editar desde el carrito, cart.js avisa con este evento
+window.addEventListener('product-edit', (e) => {
+    const p = inventory.find(x => x.id === e.detail?.productId);
+    setCodeRows(p?.codes || []);
+    setInternalBadge(p || undefined);
+});
 
 export function closeProductModal() {
     const modal = $('productModal');
@@ -180,10 +347,6 @@ export function calcularPrecios() {
 // CREAR / EDITAR PRODUCTO
 // ============================================
 
-function barcodeTaken(barcode, exceptId) {
-    return !!barcode && inventory.some(p => p.barcode && String(p.barcode) === barcode && p.id !== exceptId);
-}
-
 export async function crearProducto() {
     const nameInput = $('newProductName');
     const modal     = $('productModal');
@@ -200,6 +363,8 @@ export async function crearProducto() {
     if (!name)                                         { notify('El nombre es obligatorio', 'error'); nameInput.focus(); return; }
     if (inputs.totalFacturado <= 0 || inputs.cantidad <= 0) { notify('Debes ingresar el total facturado y la cantidad', 'error'); return; }
     if (!isEdit && inputs.utilidadRate <= 0)           { notify('Debes definir un porcentaje de utilidad', 'error'); return; }
+    const { rows: codeRows, error: codeError } = readCodeRows();
+    if (codeError) { notify(codeError, 'error'); return; }
     if (!requireOnline()) return;
 
     const r             = calcPrices(inputs);
@@ -215,7 +380,8 @@ export async function crearProducto() {
             const item      = cart[idx];
             const productId = item.productId;
 
-            if (barcodeTaken(barcode, productId)) { notify('Ese código de barras ya pertenece a otro producto', 'error'); return; }
+            const codesMsg = validateCodes(barcode, codeRows, productId);
+            if (codesMsg) { notify(codesMsg, 'error'); return; }
 
             item.name          = name;
             item.purchasePrice = purchasePrice;
@@ -235,7 +401,17 @@ export async function crearProducto() {
             } else {
                 const inInventory = inventory.find(p => p.id === productId);
                 if (inInventory) Object.assign(inInventory, fields);
-                notify('✅ Producto actualizado exitosamente');
+
+                let codesOk = true;
+                try {
+                    const saved = await syncCodes(productId, codeRows);
+                    if (inInventory) inInventory.codes = saved;
+                } catch (ce) {
+                    codesOk = false;
+                    logger.error('Error guardando códigos: ' + ce.message);
+                    notify('Producto actualizado, pero no se guardaron los códigos: ' + ce.message, 'error');
+                }
+                if (codesOk) notify('✅ Producto actualizado exitosamente');
             }
 
             renderCart();
@@ -244,7 +420,8 @@ export async function crearProducto() {
         }
 
         // ── CREAR NUEVO PRODUCTO ─────────────────────────────────────────
-        if (barcodeTaken(barcode, null)) { notify('Ese código de barras ya pertenece a otro producto', 'error'); return; }
+        const newCodesMsg = validateCodes(barcode, codeRows, null);
+        if (newCodesMsg) { notify(newCodesMsg, 'error'); return; }
 
         const newProduct = { name, purchase_price: purchasePrice, sale_price: salePrice, quantity: 0, has_iva: inputs.ivaRate > 0 };
         if (barcode) newProduct.barcode = barcode;
@@ -252,7 +429,19 @@ export async function crearProducto() {
         const { data: created, error } = await sb.from('products').insert(newProduct).select().single();
         if (error) throw error;
 
-        notify('✅ Producto creado exitosamente');
+        created.codes = [];
+        let codesOk = true;
+        if (codeRows.length) {
+            try { created.codes = await syncCodes(created.id, codeRows); }
+            catch (ce) {
+                codesOk = false;
+                logger.error('Error guardando códigos: ' + ce.message);
+                notify('Producto creado, pero no se guardaron los códigos de caja/display: ' + ce.message, 'error');
+            }
+        }
+        if (codesOk) {
+            notify('✅ Producto creado' + (created.internal_code != null ? ' · Código interno ' + formatInternalCode(created.internal_code) : ''));
+        }
         inventory.push(created);
         inventory.sort(byName);
 
