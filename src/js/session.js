@@ -4,7 +4,7 @@
 // Guarda carrito + proveedor + nº de factura en localStorage para que
 // recargar la página no haga perder la recepción a medio hacer.
 import { $, logger } from './utils.js';
-import { cart, currentSupplier, setCurrentSupplier } from './config.js';
+import { cart, returns, currentSupplier, setCurrentSupplier } from './config.js';
 
 const KEY = 'searys_session';
 
@@ -12,6 +12,7 @@ export function saveSession() {
     try {
         localStorage.setItem(KEY, JSON.stringify({
             cart,
+            returns,
             supplier: currentSupplier,
             invoice:  $('invoiceNumber')?.value || ''
         }));
@@ -33,12 +34,15 @@ export function restoreSession() {
         if (Array.isArray(s.cart)) cart.push(...s.cart.filter(i => !isLegacyTemp(i.productId)));
         setCurrentSupplier(s.supplier && !isLegacyTemp(s.supplier.id) ? s.supplier : null);
 
+        returns.length = 0;
+        if (Array.isArray(s.returns)) returns.push(...s.returns.filter(r => !isLegacyTemp(r.productId)));
+
         const invoice = $('invoiceNumber');
         if (invoice) invoice.value = s.invoice || '';
         const display = $('supplierDisplay');
         if (display) display.value = currentSupplier?.name || '';
 
-        return cart.length > 0 || !!s.invoice || !!currentSupplier;
+        return cart.length > 0 || returns.length > 0 || !!s.invoice || !!currentSupplier;
     } catch (e) {
         logger.warn('Sesión guardada ilegible, se ignora: ' + e.message);
         localStorage.removeItem(KEY);

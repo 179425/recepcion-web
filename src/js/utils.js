@@ -58,6 +58,32 @@ export function notify(msg, type = 'success') {
     _notifyTimer = setTimeout(() => box.classList.remove('show'), 3500);
 }
 
+// ── Portapapeles ────────────────────────────────────────────────────────────
+// Usa la API moderna y, si el navegador la bloquea (p. ej. página sin HTTPS), cae a execCommand.
+export async function copyText(text, okMsg = 'Copiado') {
+    const value = String(text ?? '');
+    if (!value) return false;
+    let ok = false;
+    try {
+        await navigator.clipboard.writeText(value);
+        ok = true;
+    } catch {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand('copy'); } catch { ok = false; }
+        ta.remove();
+    }
+    notify(ok ? okMsg : 'No se pudo copiar', ok ? 'success' : 'error');
+    return ok;
+}
+
+/** Formato de pesos colombianos: 12500 → "$12.500". */
+export const money = (n) => `$${Math.round(Number(n) || 0).toLocaleString('es-CO')}`;
+
 // ── Conexión ────────────────────────────────────────────────────────────────
 // La app necesita internet para funcionar. Antes de escribir en la base de
 // datos se comprueba y, si no hay red, se avisa en vez de fallar a medias.

@@ -12,7 +12,8 @@ import { cargarInventario, renderProductSearch, cancelProductSearch,
          openProductModal, closeProductModal,
          calcularPrecios, crearProducto, addCodeRow, findByCode, CODE_KINDS } from './js/products.js';
 import { cargarProveedores, openSupplierModal, closeSupplierModal,
-         renderSuppliers, crearProveedor } from './js/suppliers.js';
+         renderSuppliers, guardarProveedor, cancelSupplierEdit, renderSupplierCard } from './js/suppliers.js';
+import { openReturnModal, closeReturnModal, setReturnReason, renderReturnSearch } from './js/returns.js';
 import { confirmarRecepcion } from './js/reception.js';
 import { cargarHistorial, refreshHistorial } from './js/history.js';
 import { restoreSession, saveSession } from './js/session.js';
@@ -75,7 +76,9 @@ Object.assign(window, {
     // Productos
     openProductModal, closeProductModal, calcularPrecios, crearProducto, addCodeRow,
     // Proveedores
-    openSupplierModal, closeSupplierModal, renderSuppliers, crearProveedor,
+    openSupplierModal, closeSupplierModal, renderSuppliers, guardarProveedor, cancelSupplierEdit,
+    // Devoluciones al proveedor
+    openReturnModal, closeReturnModal, setReturnReason, renderReturnSearch,
     // Historial y navegación
     cargarHistorial, refreshHistorial, switchView
 });
@@ -132,6 +135,7 @@ function setupKeyboardShortcuts() {
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
         if ($('productModal')?.classList.contains('active')) closeProductModal();
+        else if ($('returnModal')?.classList.contains('active')) closeReturnModal();
         else if ($('supplierModal')?.classList.contains('active')) closeSupplierModal();
     });
 }
@@ -174,6 +178,7 @@ async function startApp() {
     // Recepción en curso (carrito, proveedor, factura) — sobrevive a recargas
     const restored = restoreSession();
     renderCart();
+    renderSupplierCard();
     if (restored) notify('♻️ Recepción en curso restaurada');
 
     $('invoiceNumber')?.addEventListener('input', saveSession);

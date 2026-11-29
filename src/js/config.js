@@ -24,6 +24,7 @@ export const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 export const inventory = [];
 export const suppliers = [];
 export const cart      = [];
+export const returns   = [];   // devoluciones al proveedor (vencidos/averiados) que se descuentan de la factura
 
 export let currentSupplier = null;
 

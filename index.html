@@ -25,6 +25,13 @@
         <symbol id="i-package" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73zM12 22V12M3.3 7 12 12l8.7-5"/></symbol>
         <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
         <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2zM17 21v-8H7v8M7 3v5h8"/></symbol>
+        <symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></symbol>
+        <symbol id="i-mail" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+        <symbol id="i-message" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+        <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+        <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11"/></symbol>
+        <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></symbol>
         <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
     </defs>
 </svg>
@@ -82,33 +89,50 @@
 
     <div class="cart-container" id="cartContainer"></div>
 
-    <aside class="cart-summary empty-state" id="cartSummary" aria-label="Resumen de la recepción">
-        <div class="summary-info">
-            <div class="summary-stat">
-                <span class="summary-stat-label">Unidades</span>
-                <span class="summary-stat-value" id="totalItemsLabel">0</span>
-            </div>
-            <div class="summary-stat total">
-                <span class="summary-stat-label">Total a pagar</span>
-                <span class="summary-stat-value total" id="totalLabel">$0</span>
-            </div>
-        </div>
+    <!-- Columna derecha: datos del proveedor arriba, resumen siempre en la esquina de abajo -->
+    <div class="side-col">
+        <section class="supplier-card empty" id="supplierCard" aria-label="Datos del proveedor"></section>
 
-        <div class="cart-summary-actions">
-            <button class="action-btn btn-ghost btn-supplier" onclick="openSupplierModal()" title="Gestionar proveedores">
-                <svg class="i"><use href="#i-truck"/></svg><span>Proveedor</span>
-            </button>
-            <button class="action-btn btn-ghost btn-product" onclick="openProductModal()" title="Crear nuevo producto">
-                <svg class="i"><use href="#i-plus"/></svg><span>Producto</span>
-            </button>
-            <button class="action-btn btn-ghost btn-clear" onclick="vaciarCarrito()" title="Vaciar carrito" aria-label="Vaciar carrito">
-                <svg class="i"><use href="#i-trash"/></svg><span class="btn-clear-text">Vaciar</span>
-            </button>
-            <button id="confirmBtn" class="action-btn btn-confirm" onclick="confirmarRecepcion()" title="Confirmar recepción">
-                Confirmar recepción
-            </button>
-        </div>
-    </aside>
+        <aside class="cart-summary empty-state" id="cartSummary" aria-label="Resumen de la recepción">
+            <dl class="summary-info">
+                <div class="summary-stat">
+                    <dt class="summary-stat-label">Unidades que entran</dt>
+                    <dd class="summary-stat-value"><span id="totalItemsLabel">0</span> <small id="totalItemsNote" class="summary-note"></small></dd>
+                </div>
+                <div class="summary-line" id="rowInvoice" hidden>
+                    <dt>Total factura</dt>
+                    <dd id="invoiceTotalLabel">$0</dd>
+                </div>
+                <div class="summary-line neg" id="rowMissing" hidden>
+                    <dt>Faltantes / dañados</dt>
+                    <dd id="missingLabel">−$0</dd>
+                </div>
+                <div class="summary-line neg" id="rowReturns" hidden>
+                    <dt>Devoluciones</dt>
+                    <dd id="returnsLabel">−$0</dd>
+                </div>
+                <div class="summary-stat total">
+                    <dt class="summary-stat-label" id="totalCaption">Total a pagar</dt>
+                    <dd class="summary-stat-value total" id="totalLabel">$0</dd>
+                </div>
+            </dl>
+
+            <div class="cart-summary-actions">
+                <button class="action-btn btn-ghost btn-product" onclick="openProductModal()" title="Crear nuevo producto">
+                    <svg class="i"><use href="#i-plus"/></svg><span>Producto</span>
+                </button>
+                <button class="action-btn btn-ghost btn-return" onclick="openReturnModal()" title="Devolver productos vencidos o averiados al proveedor">
+                    <svg class="i"><use href="#i-undo"/></svg><span>Devolución</span>
+                </button>
+                <button class="action-btn btn-ghost btn-clear" onclick="vaciarCarrito()" title="Vaciar recepción" aria-label="Vaciar recepción">
+                    <svg class="i"><use href="#i-trash"/></svg><span class="btn-clear-text">Vaciar</span>
+                </button>
+                <button id="confirmBtn" class="action-btn btn-confirm" onclick="confirmarRecepcion()" title="Confirmar recepción">
+                    Confirmar recepción
+                </button>
+            </div>
+        </aside>
+    </div>
 </main>
 
 <!-- ============================================
@@ -155,9 +179,10 @@
                 <div id="suppliersList" class="suppliers-list"></div>
             </section>
 
-            <form class="supplier-create" novalidate onsubmit="event.preventDefault(); crearProveedor()">
+            <form class="supplier-create" id="supplierForm" novalidate onsubmit="event.preventDefault(); guardarProveedor()">
                 <div class="section-head">
-                    <h4>Nuevo proveedor</h4>
+                    <h4 id="supplierFormTitle">Nuevo proveedor</h4>
+                    <button type="button" id="cancelSupplierEditBtn" class="btn-link" onclick="cancelSupplierEdit()" hidden>Cancelar edición</button>
                 </div>
                 <div class="field">
                     <label for="newSupplierName">Nombre de la empresa *</label>
@@ -178,9 +203,46 @@
                     </div>
                 </div>
                 <button type="submit" id="saveSupplierBtn" class="action-btn btn-confirm supplier-save">Crear proveedor</button>
-                <p class="hint">Al crearlo queda seleccionado para esta recepción.</p>
+                <p class="hint" id="supplierFormHint">Al crearlo queda seleccionado para esta recepción.</p>
             </form>
         </div>
+    </div>
+</div>
+
+<!-- ============================================
+     MODAL: DEVOLUCIÓN AL PROVEEDOR
+     Productos vencidos o averiados que se devuelven con esta factura:
+     su valor se descuenta del total a pagar.
+     ============================================ -->
+<div id="returnModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="returnModalTitle">
+    <div class="modal-content modal-sm">
+        <header class="modal-header">
+            <h3 id="returnModalTitle">Devolver al proveedor</h3>
+            <button type="button" class="modal-close" onclick="closeReturnModal()" aria-label="Cerrar">
+                <svg class="i"><use href="#i-x"/></svg>
+            </button>
+        </header>
+
+        <div class="modal-body return-body">
+            <div class="return-reason">
+                <span class="detail-label">Motivo</span>
+                <div class="seg lg" role="group" aria-label="Motivo de la devolución">
+                    <button type="button" class="seg-btn on" data-reason="vencido"  onclick="setReturnReason('vencido')">Vencido</button>
+                    <button type="button" class="seg-btn"    data-reason="averiado" onclick="setReturnReason('averiado')">Averiado</button>
+                </div>
+            </div>
+            <div class="input-wrap search">
+                <svg class="i lead"><use href="#i-search"/></svg>
+                <input type="text" id="returnSearch" class="field-input" placeholder="Buscar o escanear producto…" aria-label="Buscar producto a devolver" autocomplete="off" oninput="renderReturnSearch()">
+            </div>
+            <div id="returnResults" class="suppliers-list return-results"></div>
+            <p class="hint">El valor por unidad es el costo de compra con impuestos; lo ajustas en la tarjeta de la devolución.</p>
+        </div>
+
+        <footer class="modal-footer">
+            <span class="footer-hint" id="returnAddedCount">Aún no hay devoluciones</span>
+            <button type="button" class="action-btn btn-confirm modal-save" onclick="closeReturnModal()">Listo</button>
+        </footer>
     </div>
 </div>
 
