@@ -30,6 +30,8 @@ function buildReception(invoiceNum, supplier) {
             has_iva:        item.hasIva ?? a.ivaRate > 0,
             iva_rate:       a.ivaRate,
             extra_tax_rate: a.extraTaxRate,
+            ico_value:      a.icoUnit,          // ICO por unidad (pesos)
+            ico:            a.ico,              // ICO de toda la línea
             profit_rate:    a.utilidadRate,
             subtotal:       a.subtotal,
             iva:            a.iva,

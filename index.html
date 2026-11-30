@@ -253,7 +253,7 @@
      Enter guarda, Esc cierra.
      ============================================ -->
 <div id="productModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="productModalTitle">
-    <form class="modal-content modal-lg" novalidate onsubmit="event.preventDefault(); crearProducto()">
+    <form class="modal-content modal-lg" id="productForm" novalidate onsubmit="event.preventDefault(); crearProducto()">
         <header class="modal-header">
             <h3 id="productModalTitle">💰 Calculadora de Precios</h3>
             <button type="button" class="modal-close" onclick="closeProductModal()" aria-label="Cerrar">
@@ -263,22 +263,81 @@
 
         <div class="modal-body product-layout">
             <div class="product-inputs">
-                <section class="card">
-                    <h4 class="card-title">Datos del producto</h4>
-                    <div class="field">
-                        <label for="newProductName">Nombre *</label>
-                        <input type="text" id="newProductName" class="field-input" autocomplete="off">
+
+                <!-- 1 · Qué producto es -->
+                <section class="card card-product">
+                    <div class="card-title-row">
+                        <h4 class="card-title"><span class="step">1</span> Producto</h4>
+                        <span id="internalCodeBadge" class="code-badge">Código interno: se asigna al guardar</span>
+                    </div>
+                    <div class="row-product">
+                        <div class="field">
+                            <label for="newProductName">Nombre *</label>
+                            <input type="text" id="newProductName" class="field-input" autocomplete="off">
+                        </div>
+                        <div class="field">
+                            <label for="newProductBarcode">Código de barras <span class="optional">(unidad)</span></label>
+                            <input type="text" id="newProductBarcode" class="field-input" placeholder="Escanea o escribe" autocomplete="off">
+                        </div>
                     </div>
                 </section>
 
+                <!-- 2 · Cuánto costó y qué impuestos trae: de aquí sale el precio -->
+                <section class="card card-cost">
+                    <h4 class="card-title"><span class="step">2</span> Compra e impuestos</h4>
+
+                    <div class="row-buy">
+                        <div class="field">
+                            <label for="cantidadRecibida">Cantidad *</label>
+                            <input type="number" id="cantidadRecibida" class="field-input num" inputmode="numeric" min="1" oninput="calcularPrecios()">
+                        </div>
+                        <div class="field">
+                            <label for="totalFacturado">Total facturado * <span class="optional">(sin impuestos)</span></label>
+                            <div class="input-wrap prefix"><span>$</span>
+                                <input type="number" id="totalFacturado" class="field-input num" inputmode="decimal" min="0" oninput="calcularPrecios()">
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label>Costo por unidad</label>
+                            <output id="costoUnitInline" class="readout">$0</output>
+                        </div>
+                    </div>
+
+                    <div class="row-tax">
+                        <div class="field">
+                            <label for="ivaRate">IVA</label>
+                            <div class="input-wrap suffix">
+                                <input type="number" id="ivaRate" class="field-input num" inputmode="decimal" min="0" max="100" step="any" oninput="calcularPrecios()"><span>%</span>
+                            </div>
+                            <div class="chips" data-target="ivaRate"><button type="button" class="chip" tabindex="-1" data-v="0">0</button><button type="button" class="chip" tabindex="-1" data-v="5">5</button><button type="button" class="chip" tabindex="-1" data-v="19">19</button></div>
+                        </div>
+                        <div class="field">
+                            <label for="extraTaxRate">Imp. extra</label>
+                            <div class="input-wrap suffix">
+                                <input type="number" id="extraTaxRate" class="field-input num" inputmode="decimal" min="0" max="100" step="any" oninput="calcularPrecios()"><span>%</span>
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="icoValue">ICO <span class="optional">(valor)</span></label>
+                            <div class="input-wrap prefix"><span>$</span>
+                                <input type="number" id="icoValue" class="field-input num" inputmode="decimal" min="0" step="any" oninput="calcularPrecios()" aria-describedby="icoNote">
+                            </div>
+                            <span id="icoNote" class="field-note"></span>
+                        </div>
+                        <div class="field field-profit">
+                            <label for="utilidadRate">Utilidad *</label>
+                            <div class="input-wrap suffix">
+                                <input type="number" id="utilidadRate" class="field-input num" inputmode="decimal" min="0" max="1000" step="any" oninput="calcularPrecios()"><span>%</span>
+                            </div>
+                            <div class="chips" data-target="utilidadRate"><button type="button" class="chip" tabindex="-1" data-v="10">10</button><button type="button" class="chip" tabindex="-1" data-v="20">20</button><button type="button" class="chip" tabindex="-1" data-v="30">30</button></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 3 · Otras presentaciones: el precio sale del cálculo de arriba -->
                 <section class="card card-codes">
                     <div class="card-title-row">
-                        <h4 class="card-title">Códigos</h4>
-                        <span id="internalCodeBadge" class="code-badge">Código interno: se asigna al guardar</span>
-                    </div>
-                    <div class="field">
-                        <label for="newProductBarcode">Código de unidad (barras)</label>
-                        <input type="text" id="newProductBarcode" class="field-input" placeholder="Escanea o escribe" autocomplete="off">
+                        <h4 class="card-title"><span class="step">3</span> Presentaciones <span class="optional">(caja, display…)</span></h4>
                     </div>
 
                     <div class="code-rows-head" aria-hidden="true">
@@ -286,54 +345,9 @@
                     </div>
                     <div id="extraCodes" class="extra-codes"></div>
                     <button type="button" class="btn-link" onclick="addCodeRow()">
-                        <svg class="i"><use href="#i-plus"/></svg> Agregar presentación (caja, display…)
+                        <svg class="i"><use href="#i-plus"/></svg> Agregar presentación
                     </button>
-                </section>
-
-                <section class="card card-cost">
-                    <h4 class="card-title">Costo</h4>
-                    <div class="field-grid">
-                        <div class="field">
-                            <label for="totalFacturado">Total facturado *</label>
-                            <div class="input-wrap prefix"><span>$</span>
-                                <input type="number" id="totalFacturado" class="field-input num" inputmode="decimal" min="0" oninput="calcularPrecios()">
-                            </div>
-                        </div>
-                        <div class="field">
-                            <label for="cantidadRecibida">Cantidad *</label>
-                            <input type="number" id="cantidadRecibida" class="field-input num" inputmode="numeric" min="1" oninput="calcularPrecios()">
-                        </div>
-                    </div>
-                </section>
-
-                <section class="card card-tax">
-                    <h4 class="card-title">Impuestos</h4>
-                    <div class="field-grid">
-                        <div class="field">
-                            <label for="ivaRate">IVA</label>
-                            <div class="input-wrap suffix">
-                                <input type="number" id="ivaRate" class="field-input num" inputmode="decimal" min="0" max="100" step="0.1" oninput="calcularPrecios()"><span>%</span>
-                            </div>
-                        </div>
-                        <div class="field">
-                            <label for="extraTaxRate">Impuesto extra</label>
-                            <div class="input-wrap suffix">
-                                <input type="number" id="extraTaxRate" class="field-input num" inputmode="decimal" min="0" max="100" step="0.1" oninput="calcularPrecios()"><span>%</span>
-                            </div>
-                        </div>
-                    </div>
-                </section>
-
-                <section class="card card-profit">
-                    <h4 class="card-title">Utilidad</h4>
-                    <div class="field-grid">
-                        <div class="field">
-                            <label for="utilidadRate">Utilidad *</label>
-                            <div class="input-wrap suffix">
-                                <input type="number" id="utilidadRate" class="field-input num" inputmode="decimal" min="0" max="1000" step="0.1" oninput="calcularPrecios()"><span>%</span>
-                            </div>
-                        </div>
-                    </div>
+                    <p class="hint">El precio se calcula solo con el costo y la utilidad de arriba; puedes cambiarlo. Sin código, la presentación usa el código interno.</p>
                 </section>
             </div>
 
@@ -348,9 +362,17 @@
                         <dt>Costo unitario</dt>
                         <dd id="costoUnitario">$0</dd>
                     </div>
-                    <div class="result-row">
-                        <dt>+ Impuestos / unidad</dt>
-                        <dd id="totalImpuestos">$0</dd>
+                    <div class="result-row sub">
+                        <dt>IVA</dt>
+                        <dd id="resIva">$0</dd>
+                    </div>
+                    <div class="result-row sub">
+                        <dt>Imp. extra</dt>
+                        <dd id="resExtra">$0</dd>
+                    </div>
+                    <div class="result-row sub">
+                        <dt>ICO</dt>
+                        <dd id="resIco">$0</dd>
                     </div>
                     <div class="result-row subtotal">
                         <dt>Costo + impuestos</dt>
@@ -365,7 +387,7 @@
         </div>
 
         <footer class="modal-footer">
-            <span class="footer-hint"><kbd>Enter</kbd> guarda · <kbd>Esc</kbd> cierra</span>
+            <span class="footer-hint"><kbd>Enter</kbd> siguiente campo · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> guarda · <kbd>Esc</kbd> cierra</span>
             <button type="button" class="btn-secondary" onclick="closeProductModal()">Cancelar</button>
             <button type="submit" id="saveProductBtn" class="action-btn btn-confirm modal-save">Guardar producto</button>
         </footer>

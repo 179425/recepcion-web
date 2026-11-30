@@ -94,7 +94,7 @@ function draw() {
         div.innerHTML = `
             <div class="si-info">
                 <div class="supplier-name">${p.internal_code != null ? `<span class="code-chip">${formatInternalCode(p.internal_code)}</span>` : ''}${escapeHtml(p.name)}</div>
-                <div class="supplier-phone">Stock ${escapeHtml(p.quantity ?? 0)} · Costo con imp. ${money(unitCostWithTax(p.purchase_price, p.iva_rate, p.extra_tax_rate))}${already ? ` · <b>ya devuelves ${already}</b>` : ''}</div>
+                <div class="supplier-phone">Stock ${escapeHtml(p.quantity ?? 0)} · Costo con imp. ${money(unitCostWithTax(p.purchase_price, p.iva_rate, p.extra_tax_rate, p.ico_value))}${already ? ` · <b>ya devuelves ${already}</b>` : ''}</div>
             </div>
             <span class="tag-pack">+ ${reason === 'vencido' ? 'Vencido' : 'Averiado'}</span>`;
         div.onclick = () => addProduct(p);

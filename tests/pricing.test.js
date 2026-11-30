@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { calcPrices, calcItemAmounts, impliedUtilidad, calcReturnAmount, calcTotals, unitCostWithTax } from '../src/js/pricing.js';
+import { calcPrices, calcItemAmounts, impliedUtilidad, calcReturnAmount, calcTotals, unitCostWithTax, calcPackPrice, roundPrice } from '../src/js/pricing.js';
 
 describe('calcPrices', () => {
     it('costo unitario, impuestos y precio redondeado a 100', () => {
@@ -89,5 +89,49 @@ describe('devoluciones y totales', () => {
         const t = calcTotals([], []);
         expect(t.payable).toBe(0);
         expect(t.discount).toBe(0);
+    });
+});
+
+describe('ICO (valor en pesos, no porcentaje)', () => {
+    it('se reparte entre las unidades y suma al costo', () => {
+        // 10 unidades, $10.000 facturados, IVA 19%, ICO $2.000 en total
+        const r = calcPrices({ totalFacturado: 10000, cantidad: 10, ivaRate: 19, icoTotal: 2000, utilidadRate: 20 });
+        expect(r.costoUnitario).toBe(1000);
+        expect(r.icoUnidad).toBe(200);
+        expect(r.totalImpuestosUnidad).toBe(390);          // 190 de IVA + 200 de ICO
+        expect(r.costoConImpuestos).toBe(1390);
+        expect(r.precioExacto).toBeCloseTo(1668);
+        expect(r.precioVentaFinal).toBe(1700);
+    });
+    it('sin ICO el resultado es el de siempre', () => {
+        const a = calcPrices({ totalFacturado: 10000, cantidad: 10, ivaRate: 19, utilidadRate: 20 });
+        const b = calcPrices({ totalFacturado: 10000, cantidad: 10, ivaRate: 19, icoTotal: 0, utilidadRate: 20 });
+        expect(b).toEqual(a);
+    });
+    it('entra al total de la línea y a lo que se descuenta por faltantes', () => {
+        const a = calcItemAmounts({ qty: 10, purchasePrice: 1000, ivaRate: 19, icoUnit: 200, missingQty: 2 });
+        expect(a.ico).toBe(2000);
+        expect(a.total).toBe(13900);                       // 10.000 + 1.900 + 2.000
+        expect(a.missingAmount).toBe(2780);                // 2 × 1.390
+        expect(a.hasTax).toBe(true);
+    });
+    it('utilidad implícita al editar con ICO', () => {
+        expect(impliedUtilidad(1000, 1700, 19, 0, 200)).toBeCloseTo(22.3, 1);
+    });
+});
+
+describe('precio de presentaciones (caja, display…)', () => {
+    it('usa el costo de las N unidades con impuestos y la misma utilidad', () => {
+        const r = calcPrices({ totalFacturado: 10000, cantidad: 10, ivaRate: 19, utilidadRate: 20 });
+        // 12 × 1.190 × 1,2 = 17.136 → 17.100
+        expect(calcPackPrice(12, { costoConImpuestos: r.costoConImpuestos, utilidadRate: 20 })).toBe(17100);
+    });
+    it('sin datos devuelve 0', () => {
+        expect(calcPackPrice(0, { costoConImpuestos: 1000, utilidadRate: 20 })).toBe(0);
+        expect(calcPackPrice(12, { costoConImpuestos: 0, utilidadRate: 20 })).toBe(0);
+    });
+    it('redondeo a la centena', () => {
+        expect(roundPrice(1649)).toBe(1600);
+        expect(roundPrice(1650)).toBe(1700);
     });
 });

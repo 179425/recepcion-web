@@ -4,7 +4,7 @@
 import { $, logger, notify, escapeHtml, requireOnline, formatInternalCode } from './utils.js';
 import { sb, inventory, cart } from './config.js';
 import { renderCart, agregarAlCarrito, setCalcularPrecios } from './cart.js';
-import { calcPrices } from './pricing.js';
+import { calcPrices, calcPackPrice } from './pricing.js';
 
 // Registrar calcularPrecios en cart.js para que editCartItem pueda usarla
 // sin crear un ciclo de imports (cart.js no importa products.js).
@@ -197,13 +197,11 @@ export function openProductModal() {
 
 export function limpiarModalProducto() {
     ['newProductName', 'newProductBarcode', 'totalFacturado', 'cantidadRecibida',
-     'ivaRate', 'extraTaxRate', 'utilidadRate'].forEach(id => { const el = $(id); if (el) el.value = ''; });
-
-    ['costoUnitario', 'totalImpuestos', 'costoConImpuestos', 'utilidadUnidad',
-     'precioVentaFinal'].forEach(id => { const el = $(id); if (el) el.textContent = '$0'; });
+     'ivaRate', 'extraTaxRate', 'icoValue', 'utilidadRate'].forEach(id => { const el = $(id); if (el) el.value = ''; });
 
     setCodeRows([]);
     setInternalBadge(null);
+    calcularPrecios();       // deja todos los resultados en $0 y apaga los atajos
 }
 
 // ============================================
@@ -229,19 +227,19 @@ export function addCodeRow(data = {}) {
     const row = document.createElement('div');
     row.className = 'code-row';
     row.innerHTML = `
-        <select class="field-input code-kind" aria-label="Tipo de código">
+        <select class="field-input code-kind" aria-label="Tipo de presentación">
             ${Object.entries(CODE_KINDS).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
         </select>
-        <input type="text" class="field-input code-value" placeholder="Código de barras" autocomplete="off" aria-label="Código">
+        <input type="text" class="field-input code-value" placeholder="Código interno" autocomplete="off" aria-label="Código (vacío = código interno)">
         <div class="input-wrap suffix">
             <input type="number" class="field-input num code-units" min="1" step="1" inputmode="numeric" placeholder="12" aria-label="Unidades que contiene">
             <span>un.</span>
         </div>
         <div class="input-wrap prefix">
             <span>$</span>
-            <input type="number" class="field-input num code-price" min="0" step="any" inputmode="decimal" placeholder="Precio" aria-label="Precio de venta de la presentación">
+            <input type="number" class="field-input num code-price" min="0" step="any" inputmode="decimal" placeholder="Auto" aria-label="Precio de venta de la presentación">
         </div>
-        <button type="button" class="btn-icon btn-delete" aria-label="Quitar código" title="Quitar">
+        <button type="button" class="btn-icon btn-delete" aria-label="Quitar presentación" title="Quitar">
             <svg class="i"><use href="#i-x"/></svg>
         </button>
         <div class="code-hint" aria-live="polite"></div>`;
@@ -249,43 +247,87 @@ export function addCodeRow(data = {}) {
     row.querySelector('.code-kind').value  = CODE_KINDS[data.kind] ? data.kind : 'caja';
     row.querySelector('.code-value').value = data.code ?? '';
     row.querySelector('.code-units').value = data.units ?? '';
-    row.querySelector('.code-price').value = data.price ?? '';
+
+    // Precio guardado → manual. Sin precio → se calcula solo con el costo y la utilidad.
+    const hasPrice = data.price !== undefined && data.price !== null && data.price !== '';
+    row.dataset.mode = hasPrice ? 'manual' : 'auto';
+    row.querySelector('.code-price').value = hasPrice ? data.price : '';
+
     row.querySelector('.btn-delete').onclick = () => row.remove();
-    row.addEventListener('input', refreshPackSavings);
+    row.addEventListener('input', (e) => {
+        // Escribir un precio lo vuelve manual; borrarlo, automático otra vez
+        if (e.target.classList.contains('code-price')) row.dataset.mode = e.target.value === '' ? 'auto' : 'manual';
+        refreshPackSavings();
+    });
+    row.addEventListener('focusin', (e) => { if (e.target.classList.contains('code-price')) e.target.select(); });
+    row.addEventListener('click', (e) => {
+        if (!e.target.closest('.hint-btn')) return;
+        row.dataset.mode = 'auto';
+        row.querySelector('.code-price').value = '';
+        refreshPackSavings();
+    });
 
     list.appendChild(row);
     refreshPackSavings();
-    if (!data.code) row.querySelector('.code-value').focus();
+    if (!data.units && !data.code) row.querySelector('.code-units').focus();   // fila nueva: lo primero es cuántas unidades trae
 }
 
-/** Bajo cada presentación: precio por unidad y cuánto se ahorra frente a comprar sueltas. */
+const money = (n) => `$${Math.round(Number(n) || 0).toLocaleString('es-CO')}`;
+
+/** Recalcula cada presentación: su precio automático y la nota de debajo
+ *  (equivalencia por unidad, utilidad real y ahorro frente a comprar sueltas). */
 function refreshPackSavings() {
-    const unitPrice = calcPrices(readCalcInputs()).precioVentaFinal || 0;
-    const money = (n) => `$${Math.round(n).toLocaleString('es-CO')}`;
+    const inputs = readCalcInputs();
+    const calc   = calcPrices(inputs);
+    const unitPrice = calc.precioVentaFinal || 0;
 
     document.querySelectorAll('#extraCodes .code-row').forEach(row => {
-        const hint  = row.querySelector('.code-hint');
-        const units = Math.floor(Number(row.querySelector('.code-units').value)) || 0;
-        const price = Number(row.querySelector('.code-price').value);
-        hint.className = 'code-hint';
+        const hint       = row.querySelector('.code-hint');
+        const priceInput = row.querySelector('.code-price');
+        const units      = Math.floor(Number(row.querySelector('.code-units').value)) || 0;
+        const manual     = row.dataset.mode === 'manual';
 
-        if (!units) { hint.textContent = ''; return; }
-        if (!(price > 0)) {
-            hint.textContent = unitPrice > 0
-                ? `Sin precio: se venderá a ${units} × ${money(unitPrice)} = ${money(unitPrice * units)}`
-                : '';
+        if (!manual) {
+            const auto = calcPackPrice(units, { costoConImpuestos: calc.costoConImpuestos, utilidadRate: inputs.utilidadRate });
+            priceInput.value = auto > 0 ? auto : '';
+        }
+        priceInput.classList.toggle('is-auto', !manual);
+
+        const price = Number(priceInput.value) || 0;
+        hint.className = 'code-hint';
+        hint.replaceChildren();
+        const say = (text) => hint.append(text);
+
+        if (!units) return;
+        if (!(price > 0)) { say('Completa cantidad, total y utilidad arriba para calcular el precio'); return; }
+
+        const perUnit = price / units;
+        const cost    = calc.costoConImpuestos * units;
+
+        if (!manual) {
+            say(`Calculado: ${units} × ${money(calc.costoConImpuestos)} de costo + ${inputs.utilidadRate || 0}% de utilidad · ${money(perUnit)} c/u`);
             return;
         }
 
-        let text = `Equivale a ${money(price / units)} c/u`;
+        let text = `Equivale a ${money(perUnit)} c/u`;
+        if (cost > 0) {
+            const real = (price / cost - 1) * 100;
+            text += ` · utilidad ${real.toFixed(1).replace('.', ',')}%`;
+            if (real < 0) hint.classList.add('warn');
+        }
         if (unitPrice > 0) {
             const full = unitPrice * units;
             const save = (1 - price / full) * 100;
-            if (save > 0.05)       { text += ` · ahorro de ${save.toFixed(1)}% frente a ${money(full)} por unidades`; hint.classList.add('good'); }
-            else if (save < -0.05) { text = `⚠ Más caro que ${units} unidades sueltas (${money(full)})`; hint.classList.add('warn'); }
-            else                   { text += ' · igual que por unidades'; }
+            if (save > 0.05)       { text += ` · ${save.toFixed(1).replace('.', ',')}% menos que ${units} sueltas`; if (!hint.classList.contains('warn')) hint.classList.add('good'); }
+            else if (save < -0.05) { text += ` · más caro que ${units} sueltas (${money(full)})`; hint.classList.add('warn'); }
         }
-        hint.textContent = text;
+        if (hint.classList.contains('warn') && price < cost) text = '⚠ Por debajo del costo · ' + text;
+        say(text + ' ');
+
+        const reset = document.createElement('button');
+        reset.type = 'button'; reset.className = 'hint-btn'; reset.tabIndex = -1;
+        reset.textContent = '↺ Calcular automático';
+        hint.append(reset);
     });
 }
 
@@ -296,7 +338,8 @@ function setCodeRows(codes) {
     (codes || []).forEach(c => addCodeRow(c));
 }
 
-/** Lee las filas del formulario. Ignora las vacías; devuelve { rows, error }. */
+/** Lee las filas del formulario. Ignora las vacías; devuelve { rows, error }.
+ *  Una fila sin código es válida: usará el código interno del producto (ver resolveCodes). */
 function readCodeRows() {
     const rows = [];
     for (const el of document.querySelectorAll('#extraCodes .code-row')) {
@@ -304,26 +347,45 @@ function readCodeRows() {
         const rawU  = el.querySelector('.code-units').value.trim();
         const kind  = el.querySelector('.code-kind').value;
         const rawP  = el.querySelector('.code-price').value.trim();
-        if (!code && !rawU && !rawP) continue;
-        if (!code) return { rows, error: 'Escribe el código de la fila de ' + (CODE_KINDS[kind] || kind).toLowerCase() };
+        const manual = el.dataset.mode === 'manual';
+        if (!code && !rawU && !manual) continue;                    // fila sin tocar
         const units = Math.floor(Number(rawU));
-        if (!(units >= 1)) return { rows, error: `Indica cuántas unidades trae el código ${code}` };
+        if (!(units >= 1)) {
+            const label = (CODE_KINDS[kind] || kind).toLowerCase();
+            return { rows, error: code ? `Indica cuántas unidades trae el código ${code}` : `Indica cuántas unidades trae la presentación de ${label}` };
+        }
         const price = rawP === '' ? null : Number(rawP);
-        if (price !== null && !(price >= 0)) return { rows, error: `El precio del código ${code} no es válido` };
+        if (price !== null && !(price >= 0)) return { rows, error: `El precio de la presentación ${code || ''} no es válido` };
         rows.push({ kind, code, units, price });
     }
     return { rows, error: '' };
 }
 
-/** Valida repetidos dentro del formulario y contra los demás productos. */
+/** A las presentaciones sin código les pone el código interno del producto. Si hay más de una
+ *  sin código, las siguientes llevan un sufijo (00012, 00012-2…) porque cada código es único. */
+function resolveCodes(rows, internalCode) {
+    const base = formatInternalCode(internalCode);
+    const used = new Set(rows.filter(r => r.code).map(r => norm(r.code)));
+    let n = 0;
+    return rows.map(r => {
+        if (r.code) return r;
+        let code;
+        do { code = n === 0 ? base : `${base}-${n + 1}`; n++; } while (used.has(norm(code)));
+        used.add(norm(code));
+        return { ...r, code };
+    });
+}
+
+/** Valida repetidos dentro del formulario y contra los demás productos (ignora las filas sin código). */
 function validateCodes(barcode, rows, exceptId) {
+    const typed = rows.filter(r => r.code);
     const seen = new Set(barcode ? [norm(barcode)] : []);
-    for (const r of rows) {
+    for (const r of typed) {
         const k = norm(r.code);
         if (seen.has(k)) return `El código ${r.code} está repetido en este producto`;
         seen.add(k);
     }
-    const all = [barcode, ...rows.map(r => r.code)].filter(Boolean);
+    const all = [barcode, ...typed.map(r => r.code)].filter(Boolean);
     for (const c of all) if (codeTaken(c, exceptId)) return `El código ${c} ya pertenece a otro producto`;
     return '';
 }
@@ -369,21 +431,69 @@ function readCalcInputs() {
         cantidad:       parseFloat($('cantidadRecibida')?.value) || 0,
         ivaRate:        parseFloat($('ivaRate')?.value)          || 0,
         extraTaxRate:   parseFloat($('extraTaxRate')?.value)     || 0,
+        icoTotal:       parseFloat($('icoValue')?.value)         || 0,   // valor en pesos, no %
         utilidadRate:   parseFloat($('utilidadRate')?.value)     || 0
     };
 }
 
 export function calcularPrecios() {
-    const r = calcPrices(readCalcInputs());
-    const money = (n) => `$${Math.round(n).toLocaleString('es-CO')}`;
+    const inputs = readCalcInputs();
+    const r      = calcPrices(inputs);
     const set = (id, val) => { const el = $(id); if (el) el.textContent = val; };
 
     set('costoUnitario',     money(r.costoUnitario));
-    set('totalImpuestos',    money(r.totalImpuestosUnidad));
+    set('costoUnitInline',   money(r.costoUnitario));
+    set('resIva',            money(r.ivaUnidad));
+    set('resExtra',          money(r.extraTaxUnidad));
+    set('resIco',            money(r.icoUnidad));
     set('costoConImpuestos', money(r.costoConImpuestos));
     set('utilidadUnidad',    money(r.utilidadUnidad));
     set('precioVentaFinal',  money(r.precioVentaFinal));
+
+    // El ICO se escribe como valor de toda la factura: se avisa cuánto queda por unidad
+    set('icoNote', inputs.icoTotal > 0 && inputs.cantidad > 0 ? `${money(r.icoUnidad)} c/u` : '');
+
+    // Atajos de IVA / utilidad: se marca el que coincide con lo escrito
+    document.querySelectorAll('#productModal .chips').forEach(box => {
+        const v = $(box.dataset.target)?.value;
+        box.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', v !== '' && Number(v) === Number(c.dataset.v)));
+    });
+
     refreshPackSavings();
+}
+
+// ── Formulario: Enter avanza al siguiente campo (el lector de códigos manda Enter al escanear,
+//    y antes eso guardaba el producto a medias). Ctrl+Enter, o Enter en Utilidad, guarda. ──
+function initProductForm() {
+    const form = $('productForm');
+    if (!form) return;
+
+    form.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        const t = e.target;
+        if (!(t instanceof HTMLInputElement || t instanceof HTMLSelectElement)) return;   // botones: normal
+        e.preventDefault();
+
+        if (e.ctrlKey || e.metaKey || t.id === 'utilidadRate') { form.requestSubmit(); return; }
+
+        const fields = [...form.querySelectorAll('input, select')].filter(el => !el.disabled && el.offsetParent !== null);
+        const next = fields[fields.indexOf(t) + 1];
+        if (next) { next.focus(); if (next.select) next.select(); }
+        else form.requestSubmit();
+    });
+
+    form.addEventListener('click', (e) => {
+        const chip = e.target.closest('.chip');
+        if (!chip) return;
+        const input = $(chip.closest('.chips').dataset.target);
+        if (input) { input.value = chip.dataset.v; calcularPrecios(); }
+    });
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initProductForm);
+} else {
+    initProductForm();
 }
 
 // ============================================
@@ -406,6 +516,7 @@ export async function crearProducto() {
     if (!name)                                         { notify('El nombre es obligatorio', 'error'); nameInput.focus(); return; }
     if (inputs.totalFacturado <= 0 || inputs.cantidad <= 0) { notify('Debes ingresar el total facturado y la cantidad', 'error'); return; }
     if (!isEdit && inputs.utilidadRate <= 0)           { notify('Debes definir un porcentaje de utilidad', 'error'); return; }
+    if (inputs.icoTotal < 0)                           { notify('El ICO no puede ser negativo', 'error'); return; }
     const { rows: codeRows, error: codeError } = readCodeRows();
     if (codeError) { notify(codeError, 'error'); return; }
     if (!requireOnline()) return;
@@ -413,6 +524,7 @@ export async function crearProducto() {
     const r             = calcPrices(inputs);
     const purchasePrice = Math.round(r.costoUnitario);
     const salePrice     = r.precioVentaFinal;
+    const icoUnit       = Math.round(r.icoUnidad * 100) / 100;   // ICO por unidad, en pesos
 
     if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Guardando...'; }
 
@@ -423,7 +535,13 @@ export async function crearProducto() {
             const item      = cart[idx];
             const productId = item.productId;
 
-            const codesMsg = validateCodes(barcode, codeRows, productId);
+            // Presentaciones sin código: toman el código interno del producto
+            const internal = inventory.find(p => p.id === productId)?.internal_code ?? item.internalCode;
+            if (codeRows.some(r => !r.code) && internal == null) {
+                notify('Este producto aún no tiene código interno: escribe el código de la presentación', 'error'); return;
+            }
+            const finalRows = internal == null ? codeRows : resolveCodes(codeRows, internal);
+            const codesMsg = validateCodes(barcode, finalRows, productId);
             if (codesMsg) { notify(codesMsg, 'error'); return; }
 
             item.name          = name;
@@ -432,6 +550,7 @@ export async function crearProducto() {
             item.hasIva        = inputs.ivaRate > 0;
             item.ivaRate       = inputs.ivaRate;
             item.extraTaxRate  = inputs.extraTaxRate;
+            item.icoUnit       = icoUnit;
             item.utilidadRate  = inputs.utilidadRate;
 
             const fields = { name, purchase_price: purchasePrice, sale_price: salePrice, has_iva: inputs.ivaRate > 0 };
@@ -447,7 +566,7 @@ export async function crearProducto() {
 
                 let codesOk = true;
                 try {
-                    const saved = await syncCodes(productId, codeRows);
+                    const saved = await syncCodes(productId, finalRows);
                     if (inInventory) inInventory.codes = saved;
                 } catch (ce) {
                     codesOk = false;
@@ -463,7 +582,7 @@ export async function crearProducto() {
         }
 
         // ── CREAR NUEVO PRODUCTO ─────────────────────────────────────────
-        const newCodesMsg = validateCodes(barcode, codeRows, null);
+        const newCodesMsg = validateCodes(barcode, codeRows, null);     // solo los códigos escritos
         if (newCodesMsg) { notify(newCodesMsg, 'error'); return; }
 
         const newProduct = { name, purchase_price: purchasePrice, sale_price: salePrice, quantity: 0, has_iva: inputs.ivaRate > 0 };
@@ -475,7 +594,16 @@ export async function crearProducto() {
         created.codes = [];
         let codesOk = true;
         if (codeRows.length) {
-            try { created.codes = await syncCodes(created.id, codeRows); }
+            try {
+                // El código interno lo asigna la base al crear: las presentaciones sin código lo usan
+                if (codeRows.some(r => !r.code) && created.internal_code == null) {
+                    throw new Error('el producto no tiene código interno (falta correr supabase-codigos-productos.sql)');
+                }
+                const finalRows = resolveCodes(codeRows, created.internal_code);
+                const clash = validateCodes(barcode, finalRows, created.id);
+                if (clash) throw new Error(clash);
+                created.codes = await syncCodes(created.id, finalRows);
+            }
             catch (ce) {
                 codesOk = false;
                 logger.error('Error guardando códigos: ' + ce.message);
@@ -494,7 +622,7 @@ export async function crearProducto() {
             // conservar impuestos/utilidad calculados en la ficha
             const line = cart.find(i => i.productId === created.id);
             if (line) Object.assign(line, { hasIva: inputs.ivaRate > 0, ivaRate: inputs.ivaRate,
-                                            extraTaxRate: inputs.extraTaxRate, utilidadRate: inputs.utilidadRate });
+                                            extraTaxRate: inputs.extraTaxRate, icoUnit, utilidadRate: inputs.utilidadRate });
             renderCart();
         }
 

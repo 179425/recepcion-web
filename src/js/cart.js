@@ -134,7 +134,7 @@ export function agregarDevolucion(productId, reason = 'vencido', qty = 1) {
             name:         product.name,
             reason,
             qty,
-            unitValue:    Math.round(unitCostWithTax(product.purchase_price, product.iva_rate, product.extra_tax_rate)),
+            unitValue:    Math.round(unitCostWithTax(product.purchase_price, product.iva_rate, product.extra_tax_rate, product.ico_value)),
             adjustStock:  true
         };
         returns.push(line);
@@ -495,6 +495,7 @@ export function agregarAlCarrito(productId, qty = 1) {
             hasIva:        !!product.has_iva,
             ivaRate:       Number(product.iva_rate)       || 0,
             extraTaxRate:  Number(product.extra_tax_rate) || 0,
+            icoUnit:       Number(product.ico_value)      || 0,   // ICO por unidad en pesos (no es %)
             utilidadRate:  Number(product.profit_rate)    || 0,
             qty
         });
@@ -576,10 +577,11 @@ export function editCartItem(index) {
     cantidadInput.value = 1;
     ivaInput.value      = item.ivaRate      || 0;
     extraTaxInput.value = item.extraTaxRate  || 0;
+    if ($('icoValue')) $('icoValue').value = item.icoUnit || 0;   // con cantidad 1 el valor total = valor por unidad
     // Sin utilidad guardada, se deduce del precio de venta actual (antes quedaba en 0
     // y obligaba a reescribirla).
     utilidadInput.value = item.utilidadRate ||
-        impliedUtilidad(item.purchasePrice, item.salePrice, item.ivaRate, item.extraTaxRate) || 0;
+        impliedUtilidad(item.purchasePrice, item.salePrice, item.ivaRate, item.extraTaxRate, item.icoUnit) || 0;
 
     modal.dataset.editIndex = index;
     // products.js escucha este evento para cargar el código interno y los códigos relacionados

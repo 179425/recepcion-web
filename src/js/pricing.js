@@ -6,30 +6,47 @@
 
 const num = (v) => Number(v) || 0;
 
-/** Calculadora de precios del modal de producto. */
-export function calcPrices({ totalFacturado = 0, cantidad = 0, ivaRate = 0, extraTaxRate = 0, utilidadRate = 0 } = {}) {
+/** Calculadora de precios del modal de producto.
+ *
+ *  `icoTotal` es el ICO (impuesto al consumo) como VALOR en pesos de toda la factura de ese
+ *  producto, tal como aparece en la factura (no es un porcentaje); se reparte entre las unidades. */
+export function calcPrices({ totalFacturado = 0, cantidad = 0, ivaRate = 0, extraTaxRate = 0, icoTotal = 0, utilidadRate = 0 } = {}) {
     const costoUnitario        = num(cantidad) > 0 ? num(totalFacturado) / num(cantidad) : 0;
     const ivaUnidad            = costoUnitario * (num(ivaRate) / 100);
     const extraTaxUnidad       = costoUnitario * (num(extraTaxRate) / 100);
-    const totalImpuestosUnidad = ivaUnidad + extraTaxUnidad;
+    const icoUnidad            = num(cantidad) > 0 ? num(icoTotal) / num(cantidad) : 0;
+    const totalImpuestosUnidad = ivaUnidad + extraTaxUnidad + icoUnidad;
     const costoConImpuestos    = costoUnitario + totalImpuestosUnidad;
     const utilidadUnidad       = costoConImpuestos * (num(utilidadRate) / 100);
-    const precioVentaFinal     = Math.round((costoConImpuestos + utilidadUnidad) / 100) * 100;
+    const precioExacto         = costoConImpuestos + utilidadUnidad;          // sin redondear
+    const precioVentaFinal     = roundPrice(precioExacto);
 
-    return { costoUnitario, ivaUnidad, extraTaxUnidad, totalImpuestosUnidad,
-             costoConImpuestos, utilidadUnidad, precioVentaFinal };
+    return { costoUnitario, ivaUnidad, extraTaxUnidad, icoUnidad, totalImpuestosUnidad,
+             costoConImpuestos, utilidadUnidad, precioExacto, precioVentaFinal };
+}
+
+/** Los precios de venta se redondean a la centena más cercana. */
+export const roundPrice = (n) => Math.round(num(n) / 100) * 100;
+
+/** Precio de una presentación (caja, display…) con las mismas reglas que la unidad:
+ *  costo de las N unidades con impuestos + la misma utilidad, redondeado a la centena. */
+export function calcPackPrice(units, { costoConImpuestos = 0, utilidadRate = 0 } = {}) {
+    const n = Math.floor(num(units));
+    if (n < 1 || num(costoConImpuestos) <= 0) return 0;
+    return roundPrice(n * num(costoConImpuestos) * (1 + num(utilidadRate) / 100));
 }
 
 /** % de utilidad implícito en un producto ya existente (para precargar la edición). */
-export function impliedUtilidad(purchasePrice, salePrice, ivaRate = 0, extraTaxRate = 0) {
-    const base = num(purchasePrice) * (1 + (num(ivaRate) + num(extraTaxRate)) / 100);
+export function impliedUtilidad(purchasePrice, salePrice, ivaRate = 0, extraTaxRate = 0, icoUnit = 0) {
+    const base = unitCostWithTax(purchasePrice, ivaRate, extraTaxRate, icoUnit);
     if (base <= 0 || num(salePrice) <= 0) return 0;
     return Math.round((num(salePrice) / base - 1) * 1000) / 10;
 }
 
-/** Costo de UNA unidad con sus impuestos (lo que realmente se paga por ella en la factura). */
-export function unitCostWithTax(purchase, ivaRate = 0, extraTaxRate = 0) {
-    return num(purchase) * (1 + (num(ivaRate) + num(extraTaxRate)) / 100);
+/** Costo de UNA unidad con sus impuestos (lo que realmente se paga por ella en la factura).
+ *  IVA e impuesto extra son porcentajes; el ICO es un valor fijo en pesos por unidad. */
+export function unitCostWithTax(purchase, ivaRate = 0, extraTaxRate = 0, icoUnit = 0) {
+    return num(purchase) * (1 + (num(ivaRate) + num(extraTaxRate)) / 100) + num(icoUnit);
 }
 
 /** Importes de una línea del carrito. Usado por pantalla Y por la recepción guardada,
@@ -43,21 +60,23 @@ export function calcItemAmounts(item) {
     const purchase     = num(item.purchasePrice);
     const ivaRate      = num(item.ivaRate);
     const extraTaxRate = num(item.extraTaxRate);
+    const icoUnit      = num(item.icoUnit);
     const utilidadRate = num(item.utilidadRate);
 
     const subtotal = purchase * qty;
     const iva      = subtotal * (ivaRate / 100);
     const extraTax = subtotal * (extraTaxRate / 100);
-    const total    = subtotal + iva + extraTax;
+    const ico      = icoUnit * qty;
+    const total    = subtotal + iva + extraTax + ico;
     const profit   = total * (utilidadRate / 100);
 
     const missing       = Math.min(Math.max(num(item.missingQty), 0), Math.max(qty, 0));
     const received      = qty - missing;
-    const missingAmount = Math.round(missing * unitCostWithTax(purchase, ivaRate, extraTaxRate));
+    const missingAmount = Math.round(missing * unitCostWithTax(purchase, ivaRate, extraTaxRate, icoUnit));
 
-    return { qty, purchase, ivaRate, extraTaxRate, utilidadRate, subtotal, iva, extraTax, total, profit,
+    return { qty, purchase, ivaRate, extraTaxRate, icoUnit, utilidadRate, subtotal, iva, extraTax, ico, total, profit,
              missing, received, missingAmount, net: total - missingAmount,
-             hasTax: ivaRate > 0 || extraTaxRate > 0 };
+             hasTax: ivaRate > 0 || extraTaxRate > 0 || icoUnit > 0 };
 }
 
 /** Valor de una devolución al proveedor (productos vencidos o averiados que se descuentan de la factura). */

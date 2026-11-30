@@ -1014,6 +1014,61 @@ input.miss-qty::-webkit-outer-spin-button, input.miss-qty::-webkit-inner-spin-bu
 .hp-qty.neg { color: var(--danger); }
 .hp-qty.neg::after { content: ''; }
 
+
+/* ── Calculadora de precios: secuencia en 3 pasos ─────────── */
+.card-product { border-left: 4px solid var(--brand-500); }
+.card-title .step {
+    display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 6px;
+    border-radius: 50%; background: var(--ink-2); color: #fff;
+    font-size: 12px; font-weight: 800; letter-spacing: 0; vertical-align: 1px;
+}
+.card-product .card-title-row { margin-bottom: 10px; }
+.card-title .optional { font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--ink-3); }
+
+.row-product { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 12px; }
+.row-buy     { display: grid; grid-template-columns: 110px minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-bottom: 14px; }
+/* Los porcentajes son números cortos (5, 19, 20): campos angostos, y el ICO (valor en pesos) más ancho */
+.row-tax     { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, .8fr) minmax(0, 1.6fr) minmax(0, .9fr); gap: 10px; align-items: start; }
+.row-tax .input-wrap.suffix input { padding-left: 8px; padding-right: 26px; }
+.row-tax .input-wrap.suffix > span { right: 9px; }
+.field-profit .field-input { border-color: var(--ok-500); }
+
+.readout {
+    display: flex; align-items: center; justify-content: flex-end;
+    min-height: var(--tap); padding: 0 12px;
+    border: 1px dashed var(--line-2); border-radius: var(--r-md); background: var(--surface);
+    font-weight: 700; color: var(--ink-2); font-variant-numeric: tabular-nums;
+}
+.field-note { min-height: 16px; font-size: 12px; font-weight: 600; text-align: right; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.field-note:empty { min-height: 0; }
+
+/* Atajos para los valores de siempre (IVA 0 / 5 / 19, utilidad 10 / 20 / 30) */
+.chips { display: flex; gap: 4px; margin-top: 2px; }
+.chip {
+    flex: 1; padding: 3px 0;
+    border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface);
+    font-size: 12px; font-weight: 700; color: var(--ink-3); cursor: pointer;
+    transition: background .15s, border-color .15s, color .15s;
+}
+.chip::after { content: '%'; opacity: .7; }
+.chip:hover { border-color: #94a3b8; color: var(--ink); }
+.chip.on { background: var(--brand-50); border-color: #c7d2fe; color: var(--brand); }
+
+/* Precio de presentación calculado solo (verde, punteado) frente al escrito a mano */
+.code-price.is-auto { background: var(--ok-50); border-style: dashed; border-color: #86efac; color: #065f46; }
+.hint-btn { margin-left: 4px; padding: 0; border: 0; background: none; color: var(--brand); font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.hint-btn:hover { text-decoration: underline; }
+.card-codes .hint { margin: 0; }
+
+.result-row.sub { padding: 5px 0 5px 12px; }
+.result-row.sub dt { font-size: 13px; color: var(--ink-3); }
+.result-row.sub dd { font-size: 14px; font-weight: 600; }
+
+@media (max-width: 720px) {
+    .row-product, .row-buy { grid-template-columns: minmax(0, 1fr); }
+    .row-tax { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (min-width: 1500px) {
     #viewRecepcion.active { grid-template-columns: minmax(0, 1fr) 420px; }
 }
