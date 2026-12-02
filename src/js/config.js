@@ -26,6 +26,17 @@ export const suppliers = [];
 export const cart      = [];
 export const returns   = [];   // devoluciones al proveedor (vencidos/averiados) que se descuentan de la factura
 
+// A dónde va el valor de las devoluciones de esta operación (una sola para todas las líneas):
+//   mode 'esta'    → se descuenta de la factura que se está recibiendo (se paga ahora)
+//   mode 'saldo'   → queda como saldo a favor del proveedor (proveedores de contado)
+//   mode 'factura' → baja el valor de una factura ya registrada (proveedores a crédito)
+const EMPTY_TARGET = () => ({ mode: null, supplierId: null, supplierName: '', terms: 'contado', receptionId: null, invoiceNumber: '' });
+export const returnTarget = EMPTY_TARGET();
+export function resetReturnTarget() { Object.assign(returnTarget, EMPTY_TARGET()); }
+
+// Saldo a favor del proveedor elegido y si se aplica a la factura en curso.
+export const credit = { supplierId: null, balance: 0, apply: false };
+
 export let currentSupplier = null;
 
 export const HISTORY_PAGE_SIZE = 10;

@@ -94,6 +94,10 @@
         <section class="supplier-card empty" id="supplierCard" aria-label="Datos del proveedor"></section>
 
         <aside class="cart-summary empty-state" id="cartSummary" aria-label="Resumen de la recepción">
+            <div class="credit-box" id="creditBox" hidden>
+                <span>Saldo a favor <b id="creditAvail">$0</b></span>
+                <button type="button" id="creditToggle" class="chip-btn">Aplicar</button>
+            </div>
             <dl class="summary-info">
                 <div class="summary-stat">
                     <dt class="summary-stat-label">Unidades que entran</dt>
@@ -110,6 +114,14 @@
                 <div class="summary-line neg" id="rowReturns" hidden>
                     <dt>Devoluciones</dt>
                     <dd id="returnsLabel">−$0</dd>
+                </div>
+                <div class="summary-line neg" id="rowCredit" hidden>
+                    <dt>Saldo a favor aplicado</dt>
+                    <dd id="creditLabel">−$0</dd>
+                </div>
+                <div class="summary-line info" id="rowReturnsElse" hidden>
+                    <dt id="returnsElseCaption">Devolución</dt>
+                    <dd id="returnsElseLabel">$0</dd>
                 </div>
                 <div class="summary-stat total">
                     <dt class="summary-stat-label" id="totalCaption">Total a pagar</dt>
@@ -201,6 +213,13 @@
                         <label for="newSupplierEmail">Correo <span class="optional">(opcional)</span></label>
                         <input type="email" id="newSupplierEmail" class="field-input" placeholder="ventas@empresa.com" autocomplete="off">
                     </div>
+                    <div class="field" id="supplierTermsField">
+                        <label for="newSupplierTerms">Forma de pago</label>
+                        <select id="newSupplierTerms" class="field-input">
+                            <option value="contado">Contado</option>
+                            <option value="credito">Crédito</option>
+                        </select>
+                    </div>
                 </div>
                 <button type="submit" id="saveSupplierBtn" class="action-btn btn-confirm supplier-save">Crear proveedor</button>
                 <p class="hint" id="supplierFormHint">Al crearlo queda seleccionado para esta recepción.</p>
@@ -224,6 +243,35 @@
         </header>
 
         <div class="modal-body return-body">
+            <!-- ¿A dónde va el valor de la devolución? Contado → saldo a favor · Crédito → una factura -->
+            <section class="return-dest" aria-label="Destino de la devolución">
+                <div class="rd-row">
+                    <div class="field">
+                        <label for="retSupplier">Proveedor</label>
+                        <select id="retSupplier" class="field-input"></select>
+                    </div>
+                    <div class="field">
+                        <label>Forma de pago</label>
+                        <div class="seg lg" id="retTerms" role="group" aria-label="Forma de pago">
+                            <button type="button" class="seg-btn" data-terms="contado">Contado</button>
+                            <button type="button" class="seg-btn" data-terms="credito">Crédito</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="field" id="retContadoBox">
+                    <label>El valor de la devolución</label>
+                    <div class="seg lg" id="retMode" role="group" aria-label="Destino del valor">
+                        <button type="button" class="seg-btn" data-mode="saldo">Queda a favor</button>
+                        <button type="button" class="seg-btn" data-mode="esta">Se descuenta de esta factura</button>
+                    </div>
+                </div>
+                <div class="field" id="retCreditoBox" hidden>
+                    <label for="retInvoice">Factura que se afecta</label>
+                    <select id="retInvoice" class="field-input"></select>
+                </div>
+                <p class="rd-summary" id="retDestSummary" aria-live="polite"></p>
+            </section>
+
             <div class="return-reason">
                 <span class="detail-label">Motivo</span>
                 <div class="seg lg" role="group" aria-label="Motivo de la devolución">

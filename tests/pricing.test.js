@@ -135,3 +135,32 @@ describe('precio de presentaciones (caja, display…)', () => {
         expect(roundPrice(1650)).toBe(1700);
     });
 });
+
+describe('destino de las devoluciones', () => {
+    const cart = [{ qty: 10, purchasePrice: 1000 }];             // factura 10.000
+    const rets = [{ qty: 2, unitValue: 1500 }];                  // devolución 3.000
+
+    it('"esta factura": se descuenta de lo que se paga', () => {
+        const t = calcTotals(cart, rets, { returnsHere: true });
+        expect(t.returnsAmount).toBe(3000);
+        expect(t.returnsElsewhere).toBe(0);
+        expect(t.payable).toBe(7000);
+    });
+    it('saldo a favor u otra factura: no cambia lo que se paga ahora', () => {
+        const t = calcTotals(cart, rets, { returnsHere: false });
+        expect(t.returnsAmount).toBe(0);
+        expect(t.returnsElsewhere).toBe(3000);
+        expect(t.returnsTotal).toBe(3000);
+        expect(t.payable).toBe(10000);
+    });
+    it('saldo a favor aplicado a esta factura', () => {
+        const t = calcTotals(cart, [], { creditApplied: 2500 });
+        expect(t.creditApplied).toBe(2500);
+        expect(t.payable).toBe(7500);
+    });
+    it('todo junto', () => {
+        const t = calcTotals(cart, rets, { returnsHere: true, creditApplied: 1000 });
+        expect(t.discount).toBe(4000);
+        expect(t.payable).toBe(6000);
+    });
+});

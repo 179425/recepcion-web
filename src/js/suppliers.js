@@ -2,7 +2,7 @@
 // SUPPLIERS.JS - MÓDULO ES6
 // ============================================
 import { $, logger, notify, escapeHtml, requireOnline, copyText } from './utils.js';
-import { sb, suppliers, setCurrentSupplier, currentSupplier } from './config.js';
+import { sb, suppliers, setCurrentSupplier, currentSupplier, credit, returnTarget, resetReturnTarget } from './config.js';
 import { saveSession } from './session.js';
 
 const byName = (a, b) => String(a.name).localeCompare(String(b.name));
@@ -29,6 +29,48 @@ function whatsappHref(phone) {
 
 const mailHref = (email) => 'mailto:' + String(email ?? '').trim();
 
+/** ¿La base de datos ya tiene la columna payment_terms? (la crea supabase-devoluciones-credito.sql) */
+const termsSupported = () => suppliers.length === 0 || 'payment_terms' in suppliers[0];
+const TERMS_LABEL = { contado: 'Contado', credito: 'Crédito' };
+
+// ============================================
+// SALDO A FAVOR CON EL PROVEEDOR
+// ============================================
+// Lo que queda a favor por devoluciones (de contado) menos lo que ya se usó para pagar facturas.
+
+/** Carga el saldo a favor del proveedor (por defecto el elegido) y avisa a la pantalla. */
+export async function cargarSaldoProveedor(supplierId = currentSupplier?.id) {
+    credit.supplierId = supplierId || null;
+    credit.balance    = 0;
+    if (!supplierId) { window.dispatchEvent(new Event('credit-changed')); renderSupplierCard(); return; }
+
+    try {
+        const { data, error } = await sb.from('supplier_credits').select('amount')
+            .eq('supplier_id', supplierId).in('kind', ['saldo', 'aplicado']);
+        if (error) throw error;
+        if (credit.supplierId === supplierId) {
+            credit.balance = Math.max(0, (data || []).reduce((acc, r) => acc + Number(r.amount || 0), 0));
+        }
+    } catch (e) {
+        logger.warn('Saldo a favor no disponible (¿falta supabase-devoluciones-credito.sql?): ' + e.message);
+    }
+    if (credit.supplierId === supplierId) {
+        renderSupplierCard();
+        window.dispatchEvent(new Event('credit-changed'));
+    }
+}
+
+/** Guarda el proveedor; si la base aún no tiene `payment_terms`, reintenta sin esa columna. */
+async function saveRow(run, payload) {
+    let res = await run(payload);
+    if (res.error && 'payment_terms' in payload && /payment_terms/i.test(res.error.message || '')) {
+        const { payment_terms, ...rest } = payload;
+        notify('Falta ejecutar supabase-devoluciones-credito.sql para guardar la forma de pago', 'error');
+        res = await run(rest);
+    }
+    return res;
+}
+
 // ============================================
 // CARGAR PROVEEDORES
 // ============================================
@@ -46,6 +88,7 @@ export async function cargarProveedores() {
     if (currentSupplier) {
         const fresh = suppliers.find(s => s.id === currentSupplier.id);
         if (fresh) { setCurrentSupplier(fresh); renderSupplierCard(); }
+        cargarSaldoProveedor();
     }
     return suppliers;
 }
@@ -117,7 +160,7 @@ export function renderSuppliers() {
             const wa = whatsappHref(s.contact_phone);
             div.innerHTML = `
                 <div class="si-info">
-                    <div class="supplier-name">${escapeHtml(s.name)}</div>
+                    <div class="supplier-name">${escapeHtml(s.name)}${s.payment_terms === 'credito' ? ' <span class="terms-tag credito">Crédito</span>' : ''}</div>
                     ${(s.nit || s.contact_phone || s.email) ? `<div class="supplier-phone">${[
                         s.nit           ? 'NIT ' + escapeHtml(s.nit) : '',
                         s.contact_phone ? escapeHtml(s.contact_phone) : '',
@@ -153,6 +196,11 @@ export function renderSuppliers() {
 
 export function selectSupplier(supplier) {
     setCurrentSupplier(supplier);
+
+    // Otro proveedor: el saldo a favor se vuelve a consultar y la devolución "de esta factura" ya no aplica
+    credit.apply = false;
+    if (returnTarget.mode === 'esta') { resetReturnTarget(); window.dispatchEvent(new Event('return-target-changed')); }
+    cargarSaldoProveedor(supplier.id);
 
     const display = $('supplierDisplay');
     if (display) display.value = supplier.name;
@@ -191,7 +239,7 @@ export function renderSupplierCard() {
         <div class="sc-head">
             <div class="sc-id">
                 <span class="sc-kicker">Proveedor</span>
-                <strong class="sc-name">${escapeHtml(s.name)}</strong>
+                <strong class="sc-name">${escapeHtml(s.name)}${s.payment_terms ? ` <span class="terms-tag ${escapeHtml(s.payment_terms)}">${escapeHtml(TERMS_LABEL[s.payment_terms] || '')}</span>` : ''}</strong>
                 ${s.nit ? `<span class="sc-nit">NIT ${escapeHtml(s.nit)}
                     <button type="button" class="sc-mini" data-action="copy-nit" title="Copiar NIT" aria-label="Copiar NIT">${ICON('i-copy')}</button></span>` : ''}
             </div>
@@ -257,6 +305,7 @@ const FORM_FIELDS = ['newSupplierName', 'newSupplierNit', 'newSupplierPhone', 'n
 
 function clearCreateForm() {
     FORM_FIELDS.forEach(id => { const el = $(id); if (el) el.value = ''; });
+    const terms = $('newSupplierTerms'); if (terms) terms.value = 'contado';
 }
 
 function paintForm() {
@@ -269,6 +318,7 @@ function paintForm() {
     const cancel = $('cancelSupplierEditBtn');
     if (cancel) cancel.hidden = !editing;
     $('supplierForm')?.classList.toggle('is-editing', editing);
+    const tf = $('supplierTermsField'); if (tf) tf.hidden = !termsSupported();   // la columna aún no existe
 }
 
 function startSupplierEdit(s) {
@@ -277,6 +327,7 @@ function startSupplierEdit(s) {
     $('newSupplierNit').value   = s.nit ?? '';
     $('newSupplierPhone').value = s.contact_phone ?? '';
     $('newSupplierEmail').value = s.email ?? '';
+    const termsSel = $('newSupplierTerms'); if (termsSel) termsSel.value = s.payment_terms === 'credito' ? 'credito' : 'contado';
     paintForm();
     renderSuppliers();
     setTimeout(() => $('newSupplierName')?.focus(), 100);
@@ -307,6 +358,7 @@ export async function guardarProveedor() {
     const nit           = nitInput?.value.trim() || '';
     const email         = emailInput?.value.trim() || '';
     const isEdit        = !!editingId;
+    const payment_terms = $('newSupplierTerms')?.value === 'credito' ? 'credito' : 'contado';
 
     if (!name) { notify('Escribe el nombre de la empresa', 'error'); nameInput.focus(); return; }
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -333,7 +385,8 @@ export async function guardarProveedor() {
         if (isEdit) {
             // Al editar, un campo vacío se borra (null)
             const fields = { name, contact_phone: contact_phone || null, nit: nit || null, email: email || null };
-            const { data, error } = await sb.from('suppliers').update(fields).eq('id', editingId).select().single();
+            if (termsSupported()) fields.payment_terms = payment_terms;
+            const { data, error } = await saveRow(p => sb.from('suppliers').update(p).eq('id', editingId).select().single(), fields);
             if (error) throw error;
 
             const i = suppliers.findIndex(s => s.id === data.id);
@@ -357,7 +410,9 @@ export async function guardarProveedor() {
         if (nit)           newSupplier.nit           = nit;
         if (email)         newSupplier.email         = email;
 
-        const { data, error } = await sb.from('suppliers').insert(newSupplier).select().single();
+        if (termsSupported()) newSupplier.payment_terms = payment_terms;
+
+        const { data, error } = await saveRow(p => sb.from('suppliers').insert(p).select().single(), newSupplier);
         if (error) throw error;
 
         notify('✅ Proveedor creado exitosamente');

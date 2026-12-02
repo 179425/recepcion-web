@@ -2,12 +2,57 @@
 // RECEPTION.JS - MÓDULO ES6
 // ============================================
 import { $, logger, notify, requireOnline, money } from './utils.js';
-import { sb, cart, returns, currentSupplier, setCurrentSupplier } from './config.js';
-import { renderCart } from './cart.js';
+import { sb, cart, returns, currentSupplier, setCurrentSupplier, returnTarget, resetReturnTarget, credit } from './config.js';
+import { renderCart, updateCartSummary, computeTotals, targetValid } from './cart.js';
+import { clearInvoiceCache } from './returns.js';
 import { cargarInventario } from './products.js';
-import { calcItemAmounts, calcReturnAmount, calcTotals } from './pricing.js';
+import { calcItemAmounts, calcReturnAmount } from './pricing.js';
 import { clearSession } from './session.js';
-import { renderSupplierCard } from './suppliers.js';
+import { renderSupplierCard, cargarSaldoProveedor } from './suppliers.js';
+
+/** Líneas de devolución con su destino (una sola para toda la operación). */
+function buildReturnLines() {
+    const t = returnTarget;
+    return returns.map(r => ({
+        product_id:       r.productId,
+        name:             r.name,
+        reason:           r.reason === 'averiado' ? 'averiado' : 'vencido',
+        qty:              Number(r.qty) || 0,
+        unit_value:       Number(r.unitValue) || 0,
+        amount:           calcReturnAmount(r),
+        adjust_stock:     !!r.adjustStock,
+        dest:             t.mode || 'esta',
+        dest_supplier_id: t.supplierId ?? null,
+        dest_supplier_name: t.supplierName || null,
+        dest_reception_id: t.mode === 'factura' ? t.receptionId : null,
+        dest_invoice:     t.mode === 'factura' ? t.invoiceNumber : null
+    }));
+}
+
+const isOldFunction = (e) => !!e && (e.code === 'PGRST202' || /could not find the function/i.test(e.message || ''));
+const NEEDS_SQL = 'Falta actualizar la base de datos: ejecuta supabase-devoluciones-credito.sql en Supabase.';
+
+function friendlyError(e) {
+    const m = e?.message || '';
+    if (m.includes('INSUFFICIENT_CREDIT')) return 'El saldo a favor ya no alcanza; actualízalo e inténtalo de nuevo';
+    if (m.includes('INVOICE_NOT_FOUND'))   return 'La factura elegida ya no existe';
+    if (m.includes('SUPPLIER_NOT_FOUND'))  return 'El proveedor elegido ya no existe';
+    return null;
+}
+
+/** Devoluciones sin factura nueva: quedan como saldo a favor o como nota contra una factura. */
+async function registrarSoloDevoluciones() {
+    if (!targetValid() || returnTarget.mode === 'esta') {
+        notify('Elige el proveedor (contado) o la factura (crédito) a la que va la devolución', 'error'); return false;
+    }
+    const { error } = await sb.rpc('register_returns', { p_returns: buildReturnLines() });
+    if (error) {
+        if (isOldFunction(error)) { notify(NEEDS_SQL, 'error'); return false; }
+        throw error;
+    }
+    notify(returnTarget.mode === 'saldo' ? '✅ Devolución registrada: saldo a favor' : '✅ Devolución aplicada a la factura ' + returnTarget.invoiceNumber);
+    return true;
+}
 
 /** Construye la recepción a partir del carrito con los mismos importes que ve el usuario.
  *
@@ -41,17 +86,9 @@ function buildReception(invoiceNum, supplier) {
         };
     });
 
-    const returnItems = returns.map(r => ({
-        product_id:   r.productId,
-        name:         r.name,
-        reason:       r.reason === 'averiado' ? 'averiado' : 'vencido',
-        qty:          Number(r.qty) || 0,
-        unit_value:   Number(r.unitValue) || 0,
-        amount:       calcReturnAmount(r),
-        adjust_stock: !!r.adjustStock
-    }));
+    const returnItems = buildReturnLines();
 
-    const t   = calcTotals(cart, returns);
+    const t   = computeTotals();
     const sum = (key) => items.reduce((acc, i) => acc + i[key], 0);
     return {
         items,
@@ -65,7 +102,8 @@ function buildReception(invoiceNum, supplier) {
             total_amount:   t.payable,
             gross_amount:   t.gross,
             missing_amount: t.missingAmount,
-            returns_amount: t.returnsAmount
+            returns_amount: t.returnsAmount,
+            credit_applied: t.creditApplied
         }
     };
 }
@@ -83,15 +121,19 @@ export async function confirmarRecepcion() {
     const currentSupp = currentSupplier;
 
     // ── Validaciones ─────────────────────────────────────────────────
-    if (!invoiceNum)       { notify('Ingresa el número de factura', 'error'); invoiceInput.focus(); return; }
-    if (!currentSupp)      { notify('Selecciona un proveedor', 'error'); return; }
-    if (cart.length === 0) { notify('El carrito está vacío', 'error'); return; }
+    const returnsOnly = cart.length === 0 && returns.length > 0;
+    if (!returnsOnly) {
+        if (!invoiceNum)       { notify('Ingresa el número de factura', 'error'); invoiceInput.focus(); return; }
+        if (!currentSupp)      { notify('Selecciona un proveedor', 'error'); return; }
+        if (cart.length === 0) { notify('El carrito está vacío', 'error'); return; }
+    }
+    if (returns.length > 0 && !targetValid()) { notify('Elige el destino de la devolución (proveedor o factura)', 'error'); return; }
     const badReturn = returns.find(r => !(Number(r.qty) >= 1));
     if (badReturn)         { notify(`Revisa la cantidad de la devolución de ${badReturn.name}`, 'error'); return; }
     if (!requireOnline())  return;
 
-    const totals = calcTotals(cart, returns);
-    if (totals.payable < 0 &&
+    const totals = computeTotals();
+    if (!returnsOnly && totals.payable < 0 &&
         !confirm(`Los descuentos (${money(totals.discount)}) superan la factura (${money(totals.gross)}).\n¿Registrar con ${money(-totals.payable)} a favor?`)) return;
 
     // Evita doble clic mientras la consulta está en curso
@@ -99,7 +141,17 @@ export async function confirmarRecepcion() {
     if (btn) { btn.disabled = true; btn.textContent = 'Procesando…'; }
 
     try {
+        if (returnsOnly) {
+            if (await registrarSoloDevoluciones()) {
+                returns.length = 0; resetReturnTarget(); clearInvoiceCache(); clearSession();
+                renderCart();
+                await cargarSaldoProveedor();
+            }
+            return;
+        }
+
         const { items, returns: returnItems, reception } = buildReception(invoiceNum, currentSupp);
+        const needsLedger = reception.credit_applied > 0 || returnItems.some(r => r.dest === 'saldo' || r.dest === 'factura');
         logger.info(`Totales: ${reception.total_items} items, $${reception.total_amount.toLocaleString()}`);
 
         // RPC atómica: registra la recepción y actualiza el stock en una sola transacción.
@@ -115,17 +167,21 @@ export async function confirmarRecepcion() {
         const hasDiscounts = reception.missing_amount > 0 || returnItems.length > 0 ||
                              items.some(i => i.missing_qty > 0);
 
-        let { data: rpcData, error: rpcError } = await sb.rpc('complete_reception', {
+        const fullParams = {
             ...baseParams,
             p_returns:        returnItems,
             p_gross_amount:   reception.gross_amount,
             p_missing_amount: reception.missing_amount,
             p_returns_amount: reception.returns_amount
-        });
+        };
+        // `p_credit_applied` solo existe en la función nueva: si hace falta el libro de saldos se envía
+        // siempre, así una base sin actualizar falla en voz alta en vez de ignorar el saldo en silencio.
+        let { data: rpcData, error: rpcError } = await sb.rpc('complete_reception',
+            needsLedger ? { ...fullParams, p_credit_applied: reception.credit_applied } : fullParams);
 
-        // La base de datos aún no tiene la función nueva (falta correr supabase-faltantes-devoluciones.sql)
-        const oldFunction = rpcError && (rpcError.code === 'PGRST202' || /could not find the function/i.test(rpcError.message || ''));
+        const oldFunction = isOldFunction(rpcError);
         if (oldFunction) {
+            if (needsLedger) { notify(NEEDS_SQL, 'error'); return; }
             if (hasDiscounts) {
                 notify('Falta actualizar la base de datos: ejecuta supabase-faltantes-devoluciones.sql en Supabase para guardar faltantes y devoluciones.', 'error');
                 return;
@@ -138,6 +194,8 @@ export async function confirmarRecepcion() {
                 notify(`⚠️ La factura #${invoiceNum} ya fue registrada`, 'error');
                 return;
             }
+            const friendly = friendlyError(rpcError);
+            if (friendly) { notify('⚠️ ' + friendly, 'error'); if (/CREDIT/.test(rpcError.message)) cargarSaldoProveedor(); return; }
             throw rpcError;
         }
 
@@ -147,7 +205,11 @@ export async function confirmarRecepcion() {
         // Limpiar la interfaz ya: la recepción quedó guardada aunque falle el refresco del stock.
         cart.length = 0;
         returns.length = 0;
+        resetReturnTarget();
+        clearInvoiceCache();
+        credit.apply = false;
         setCurrentSupplier(null);
+        cargarSaldoProveedor(null);
         renderSupplierCard();
         invoiceInput.value = '';
         const supplierDisplay = $('supplierDisplay');
@@ -167,6 +229,7 @@ export async function confirmarRecepcion() {
         logger.error('Error detallado: ' + e.message);
         notify('Error al registrar recepción: ' + e.message, 'error');
     } finally {
-        if (btn) { btn.disabled = false; btn.textContent = 'Confirmar recepción'; }
+        if (btn) btn.disabled = false;
+        updateCartSummary();       // restaura el texto del botón según el estado
     }
 }

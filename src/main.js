@@ -12,7 +12,7 @@ import { cargarInventario, renderProductSearch, cancelProductSearch,
          openProductModal, closeProductModal,
          calcularPrecios, crearProducto, addCodeRow, findByCode, CODE_KINDS } from './js/products.js';
 import { cargarProveedores, openSupplierModal, closeSupplierModal,
-         renderSuppliers, guardarProveedor, cancelSupplierEdit, renderSupplierCard } from './js/suppliers.js';
+         renderSuppliers, guardarProveedor, cancelSupplierEdit, renderSupplierCard, cargarSaldoProveedor } from './js/suppliers.js';
 import { openReturnModal, closeReturnModal, setReturnReason, renderReturnSearch } from './js/returns.js';
 import { confirmarRecepcion } from './js/reception.js';
 import { cargarHistorial, refreshHistorial } from './js/history.js';
@@ -179,6 +179,7 @@ async function startApp() {
     const restored = restoreSession();
     renderCart();
     renderSupplierCard();
+    cargarSaldoProveedor();
     if (restored) notify('♻️ Recepción en curso restaurada');
 
     $('invoiceNumber')?.addEventListener('input', saveSession);

@@ -2,7 +2,7 @@
 // CART.JS - MÓDULO ES6
 // ============================================
 import { $, logger, notify, escapeHtml, formatInternalCode, money } from './utils.js';
-import { cart, returns, inventory } from './config.js';
+import { cart, returns, inventory, returnTarget, resetReturnTarget, credit, currentSupplier } from './config.js';
 import { calcItemAmounts, calcReturnAmount, calcTotals, impliedUtilidad, unitCostWithTax } from './pricing.js';
 import { saveSession } from './session.js';
 
@@ -11,6 +11,48 @@ import { saveSession } from './session.js';
 // usamos inyección: products.js llama setCalcularPrecios() al cargarse.
 let _calcularPrecios = null;
 export function setCalcularPrecios(fn) { _calcularPrecios = fn; }
+
+// ============================================
+// DESTINO DE LAS DEVOLUCIONES Y TOTALES
+// ============================================
+
+/** ¿Se puede descontar de la factura en curso? Solo si hay productos y es el mismo proveedor. */
+export const canUseCurrentInvoice = () =>
+    !!currentSupplier && cart.length > 0 && (!returnTarget.supplierId || returnTarget.supplierId === currentSupplier.id);
+
+/** El destino elegido es completo y posible (proveedor, y factura si es a crédito). */
+export function targetValid() {
+    const t = returnTarget;
+    if (!t.mode || !t.supplierId) return false;
+    if (t.mode === 'saldo')   return true;
+    if (t.mode === 'esta')    return canUseCurrentInvoice();
+    if (t.mode === 'factura') return !!t.receptionId;
+    return false;
+}
+
+/** Texto corto de a dónde van las devoluciones. */
+export function targetLabel() {
+    const t = returnTarget;
+    if (!t.mode) return '';
+    if (t.mode === 'esta')  return 'Se descuenta de esta factura';
+    if (t.mode === 'saldo') return `Saldo a favor · ${t.supplierName}`;
+    return t.receptionId ? `Factura ${t.invoiceNumber} · ${t.supplierName}` : '';
+}
+
+/** Saldo a favor que se aplica a esta factura (0 si no se pidió o no hay). */
+function creditToApply(basePayable) {
+    if (!credit.apply || !currentSupplier || credit.supplierId !== currentSupplier.id) return 0;
+    return Math.min(Math.round(credit.balance), Math.max(basePayable, 0));
+}
+
+/** Totales de la recepción en curso. Es EL cálculo: lo usan la pantalla y el registro al confirmar. */
+export function computeTotals() {
+    const returnsHere = returnTarget.mode === 'esta';
+    let t = calcTotals(cart, returns, { returnsHere });
+    const creditApplied = creditToApply(t.payable);
+    if (creditApplied > 0) t = calcTotals(cart, returns, { returnsHere, creditApplied });
+    return t;
+}
 
 // ============================================
 // FALTANTES / DAÑADOS (por línea de la factura)
@@ -230,7 +272,12 @@ export function renderCart() {
     });
 
     if (returns.length > 0) {
-        fragment.appendChild(sectionHead('i-undo', 'Devoluciones al proveedor', 'returns'));
+        const head = sectionHead('i-undo', 'Devoluciones al proveedor', 'returns');
+        const ok = targetValid();
+        head.insertAdjacentHTML('beforeend', `
+            <span class="dest-chip ${ok ? 'ok' : 'warn'}">${ok ? '→ ' + escapeHtml(targetLabel()) : 'Elige el proveedor o la factura'}</span>
+            <button type="button" class="btn-link sm" data-action="ret-dest">${ok ? 'Cambiar' : 'Elegir'}</button>`);
+        fragment.appendChild(head);
         returns.forEach((r, i) => {
             const t = document.createElement('div');
             t.innerHTML = returnHTML(r, i);
@@ -256,6 +303,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Clicks
     cartContainer.addEventListener('click', (e) => {
+        if (e.target.closest('[data-action="ret-dest"]')) { window.dispatchEvent(new Event('open-return-dest')); return; }
+
         // Tarjetas de devolución
         const retEl = e.target.closest('.return-item');
         if (retEl) { handleReturnClick(e, retEl); return; }
@@ -416,7 +465,7 @@ export function updateCartSummary() {
     const totalLabel      = $('totalLabel');
     if (!totalItemsLabel || !totalLabel) return;
 
-    const t = calcTotals(cart, returns);     // mismo cálculo que se registra al confirmar
+    const t = computeTotals();     // mismo cálculo que se registra al confirmar
 
     totalItemsLabel.textContent = t.received;
     const note = $('totalItemsNote');
@@ -428,18 +477,54 @@ export function updateCartSummary() {
     setText('invoiceTotalLabel', money(t.gross));
     setText('missingLabel',      `−${money(t.missingAmount)}`);
     setText('returnsLabel',      `−${money(t.returnsAmount)}`);
+    setText('creditLabel',       `−${money(t.creditApplied)}`);
     showRow('rowMissing', t.missingAmount > 0);
     showRow('rowReturns', t.returnsAmount > 0);
+    showRow('rowCredit',  t.creditApplied > 0);
+
+    // Devolución que NO resta de esta factura: se informa a dónde va, sin tocar el total a pagar
+    const elseRow = t.returnsElsewhere > 0;
+    if (elseRow) {
+        setText('returnsElseCaption', returnTarget.mode === 'saldo' ? 'Devolución → saldo a favor'
+                                    : returnTarget.mode === 'factura' ? `Devolución → factura ${returnTarget.invoiceNumber}`
+                                    : 'Devolución sin destino');
+        setText('returnsElseLabel', money(t.returnsElsewhere));
+    }
+    showRow('rowReturnsElse', elseRow);
     showRow('rowInvoice', t.discount > 0);      // con descuentos se muestra el total de la factura
 
+    // Saldo a favor disponible con este proveedor (se puede aplicar a la factura en curso)
+    const hasCredit = !!currentSupplier && credit.supplierId === currentSupplier.id && credit.balance > 0 && cart.length > 0;
+    showRow('creditBox', hasCredit);
+    if (hasCredit) {
+        setText('creditAvail', money(credit.balance));
+        const btn = $('creditToggle');
+        if (btn) { btn.textContent = credit.apply ? 'Quitar' : 'Aplicar'; btn.classList.toggle('on', credit.apply); }
+    }
+
     // Si los descuentos superan la factura queda saldo a favor con el proveedor
-    const credit = t.payable < 0;
-    setText('totalCaption', credit ? 'Saldo a favor' : 'Total a pagar');
+    const owed = t.payable < 0;
+    setText('totalCaption', owed ? 'Saldo a favor' : 'Total a pagar');
     totalLabel.textContent = money(Math.abs(t.payable));
-    totalLabel.classList.toggle('credit', credit);
+    totalLabel.classList.toggle('credit', owed);
+
+    // Con solo devoluciones (sin factura) el botón registra la devolución
+    const confirmBtn = $('confirmBtn');
+    if (confirmBtn && !confirmBtn.disabled) {
+        confirmBtn.textContent = cart.length === 0 && returns.length > 0 ? 'Registrar devolución' : 'Confirmar recepción';
+    }
 
     saveSession();   // la recepción en curso sobrevive a recargas
 }
+
+// El saldo a favor se cargó o cambió (suppliers.js) → recalcular
+window.addEventListener('credit-changed', () => updateCartSummary());
+window.addEventListener('return-target-changed', () => renderCart());
+document.addEventListener('click', (e) => {
+    if (!e.target.closest('#creditToggle')) return;
+    credit.apply = !credit.apply;
+    updateCartSummary();
+});
 
 function handleReturnClick(e, el) {
     const index = parseInt(el.dataset.ridx);
@@ -448,7 +533,7 @@ function handleReturnClick(e, el) {
     if (!r || !action) return;
 
     if (action === 'ret-delete') {
-        if (confirm('¿Quitar esta devolución?')) { returns.splice(index, 1); renderCart(); }
+        if (confirm('¿Quitar esta devolución?')) { returns.splice(index, 1); if (!returns.length) resetReturnTarget(); renderCart(); }
         return;
     }
     if (action === 'ret-inc')    r.qty = (Number(r.qty) || 0) + 1;
@@ -609,6 +694,8 @@ export function vaciarCarrito() {
     if (confirm('¿Vaciar la recepción? Se quitan los productos y las devoluciones.')) {
         cart.length = 0;
         returns.length = 0;
+        resetReturnTarget();
+        credit.apply = false;
         renderCart();
     }
 }

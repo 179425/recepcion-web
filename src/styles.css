@@ -533,6 +533,7 @@ input[readonly] { cursor: pointer; }
 .code-hint:empty { display: none; }
 .code-hint.good { color: var(--ok); font-weight: 600; }
 .code-hint.warn { color: var(--warn); font-weight: 600; }
+.field-input:is(select),
 .code-row select {
     appearance: none; -webkit-appearance: none;
     width: 100%; min-height: var(--tap); border: 1px solid var(--line-2); border-radius: var(--r-md); color: var(--ink);
@@ -809,13 +810,12 @@ input[readonly] { cursor: pointer; }
 #viewRecepcion .side-col {
     grid-column: 2; grid-row: 2;
     display: flex; flex-direction: column; gap: 16px;
-    min-height: 0; overflow-y: auto;
+    min-height: 0; overflow: hidden;   /* la columna derecha NO se desplaza: el único scroll es el del carrito */
     padding: 20px 0;
 }
 #viewRecepcion .cart-summary {
     flex-shrink: 0;
     margin: auto 0 0;                 /* empuja el resumen al fondo de la columna */
-    position: sticky; bottom: 0;      /* en pantallas bajas sigue visible y el resto se desplaza */
     padding: 16px 18px 18px;
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
@@ -1075,4 +1075,80 @@ input.miss-qty::-webkit-outer-spin-button, input.miss-qty::-webkit-inner-spin-bu
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+
+/* ── Selects de formulario (proveedor, factura…) ─────────── */
+select.field-input {
+    appearance: none; -webkit-appearance: none; cursor: pointer; font-weight: 600;
+    padding-right: 32px; text-overflow: ellipsis;
+    background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;
+}
+
+/* ── Forma de pago del proveedor ─────────────────────────── */
+.terms-tag {
+    display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; vertical-align: middle;
+    font-size: 11px; font-weight: 800; letter-spacing: .3px; text-transform: uppercase;
+    background: var(--brand-50); color: var(--brand);
+}
+.terms-tag.contado { background: #eef2f7; color: var(--ink-3); }
+.sc-credit {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding: 6px 10px; border-radius: var(--r-md); background: #ecfdf5; color: var(--ok); font-size: 13px; font-weight: 700;
+}
+.sc-credit b { font-variant-numeric: tabular-nums; font-size: 15px; }
+
+/* ── Destino de la devolución ────────────────────────────── */
+.return-dest {
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2, #f8fafc);
+}
+.rd-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; align-items: end; }
+.return-dest .field { margin: 0; }
+.return-dest .field > label { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 700; color: var(--ink-3); }
+.return-dest .seg { width: 100%; }
+.return-dest .seg .seg-btn { flex: 1; }
+.rd-summary { margin: 0; font-size: 13px; font-weight: 700; }
+.rd-summary.ok   { color: var(--ok); }
+.rd-summary.warn { color: var(--warn); }
+.return-results { height: 200px; }
+.return-dest [hidden] { display: none !important; }
+
+.dest-chip {
+    display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dest-chip.ok   { background: #ecfdf5; color: var(--ok); }
+.dest-chip.warn { background: var(--warn-50); color: var(--warn); }
+.btn-link.sm { padding: 2px 4px; font-size: 12.5px; }
+
+.hp-tag.info { background: var(--brand-50); color: var(--brand); }
+
+/* ── Saldo a favor en el resumen ─────────────────────────── */
+.credit-box {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 6px 10px; border-radius: var(--r-md); background: #ecfdf5; color: var(--ok); font-size: 13px; font-weight: 700;
+}
+.credit-box button { border: 0; background: none; color: var(--brand); font-weight: 800; font-size: 13px; cursor: pointer; padding: 2px 4px; }
+.credit-box[hidden] { display: none !important; }
+.summary-line.info dd { color: var(--ok); }
+
+/* ── Pantallas bajas: la columna derecha se compacta en vez de desplazarse ── */
+@media (max-height: 860px) {
+    #viewRecepcion .side-col { gap: 10px; padding: 12px 0; }
+    .supplier-card { padding: 9px 12px 10px; gap: 7px; }
+    .sc-name { font-size: 15px; }
+    #viewRecepcion .cart-summary { padding: 10px 14px 12px; }
+    .summary-info { gap: 4px; margin-bottom: 8px; padding-bottom: 8px; }
+    .summary-stat-value.total { font-size: 26px; }
+    .summary-line { font-size: 13px; }
+    .btn-confirm { min-height: 44px; font-size: 15px; }
+    .credit-box, .sc-credit { padding: 4px 8px; }
+}
+@media (max-height: 740px) {
+    .sc-kicker, .sc-nit { display: none; }
+    .supplier-card { padding: 7px 10px 8px; gap: 5px; }
+    .summary-stat-value.total { font-size: 22px; }
+    .cart-summary-actions .action-btn { min-height: 38px; }
+    .btn-confirm { min-height: 40px; }
 }

@@ -37,6 +37,7 @@ const HistoryModule = {
         currentPage:   1,
         isLoading:     false,
         hasDiscountCols: true,
+        creditNotes: new Map(),     // reception_id → valor de notas de devolución aplicadas a esa factura
         expandedCards: new Set()
     }
 };
@@ -48,9 +49,10 @@ const HistoryModule = {
 const HistoryTemplates = {
     compactCard(r) {
         const fecha = HistoryModule.formatters.date.format(new Date(r.created_at));
-        const total = r.total_amount
-            ? HistoryModule.formatters.number.format(r.total_amount)
-            : '—';
+        const note  = HistoryModule.state.creditNotes.get(String(r.id)) || 0;      // devoluciones posteriores contra esta factura
+        const net   = Math.max(Number(r.total_amount || 0) - note, 0);
+        const total = r.total_amount ? HistoryModule.formatters.number.format(net) : '—';
+        const used  = Number(r.credit_applied) || 0;
 
         return `
             <div class="hc" data-id="${escapeHtml(r.id)}">
@@ -62,8 +64,10 @@ const HistoryTemplates = {
                     <div class="hc-right">
                         <div class="hc-supplier">${escapeHtml(r.suppliers?.name || 'N/A')}</div>
                         <div class="hc-total">$${total}</div>
-                        ${Number(r.missing_amount) + Number(r.returns_amount) > 0
-                            ? `<div class="hc-disc">Factura ${money(r.gross_amount)} · −${money(Number(r.missing_amount) + Number(r.returns_amount))}</div>` : ''}
+                        ${Number(r.missing_amount) + Number(r.returns_amount) + used > 0
+                            ? `<div class="hc-disc">Factura ${money(r.gross_amount)} · −${money(Number(r.missing_amount) + Number(r.returns_amount) + used)}</div>` : ''}
+                        ${used > 0 ? `<div class="hc-disc">Saldo a favor usado ${money(used)}</div>` : ''}
+                        ${note > 0 ? `<div class="hc-disc">Nota por devolución −${money(note)} · pagado ${money(r.total_amount)}</div>` : ''}
                     </div>
                     <div class="hc-arrow"><svg class="i"><use href="#i-chevron"/></svg></div>
                 </div>
@@ -94,7 +98,9 @@ const HistoryTemplates = {
             ${returns.map(r => `
             <div class="hp-item">
                 <span class="hp-num ret">↩</span>
-                <span class="hp-name">${escapeHtml(r.name)} <span class="hp-tag">${r.reason === 'averiado' ? 'Averiado' : 'Vencido'}</span></span>
+                <span class="hp-name">${escapeHtml(r.name)} <span class="hp-tag">${r.reason === 'averiado' ? 'Averiado' : 'Vencido'}</span>${
+                    r.dest === 'saldo' ? ' <span class="hp-tag info">→ Saldo a favor</span>'
+                  : r.dest === 'factura' ? ` <span class="hp-tag info">→ Factura ${escapeHtml(r.dest_invoice || '')}</span>` : ''}</span>
                 <span class="hp-qty neg">${escapeHtml(r.qty)} · −${money(r.amount)}</span>
             </div>`).join('')}`;
 
@@ -142,7 +148,8 @@ export async function cargarHistorial(reset = false) {
         const offset = (HistoryModule.state.currentPage - 1) * HISTORY_PAGE_SIZE;
 
         const BASE_COLS = 'id, invoice_number, created_at, total_amount, total_items, suppliers(name)';
-        const EXT_COLS  = BASE_COLS + ', gross_amount, missing_amount, returns_amount';
+        const MID_COLS  = BASE_COLS + ', gross_amount, missing_amount, returns_amount';
+        const EXT_COLS  = MID_COLS + ', credit_applied';
 
         const buildQuery = (cols) => {
             let q = sb
@@ -164,13 +171,28 @@ export async function cargarHistorial(reset = false) {
         };
 
         // Si aún no se corrió el SQL de faltantes/devoluciones, esas columnas no existen: se consulta sin ellas
-        let { data, error } = await buildQuery(HistoryModule.state.hasDiscountCols ? EXT_COLS : BASE_COLS);
-        if (error && HistoryModule.state.hasDiscountCols) {
-            HistoryModule.state.hasDiscountCols = false;
-            ({ data, error } = await buildQuery(BASE_COLS));
+        // Se prueba con todas las columnas y se va bajando según los SQL que ya se hayan ejecutado
+        const tiers = HistoryModule.state.tiers ??= [EXT_COLS, MID_COLS, BASE_COLS];
+        let data, error;
+        for (;;) {
+            ({ data, error } = await buildQuery(tiers[0]));
+            if (error && tiers.length > 1) { tiers.shift(); continue; }
+            break;
         }
         if (seq !== requestSeq) return;          // llegó una petición más nueva: descartar esta
         if (error) throw error;
+
+        // Notas de devolución aplicadas después a estas facturas (crédito); si no existe la tabla, se omite
+        if (reset) HistoryModule.state.creditNotes.clear();
+        if (data?.length) {
+            const { data: notes, error: nErr } = await sb.from('supplier_credits')
+                .select('reception_id, amount').eq('kind', 'factura').in('reception_id', data.map(r => r.id));
+            if (!nErr) (notes || []).forEach(n => {
+                const k = String(n.reception_id);
+                HistoryModule.state.creditNotes.set(k, (HistoryModule.state.creditNotes.get(k) || 0) + Number(n.amount || 0));
+            });
+        }
+        if (seq !== requestSeq) return;
 
         if (reset) container.innerHTML = '';
         container.querySelector('.h-load-more')?.remove();

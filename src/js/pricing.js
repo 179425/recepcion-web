@@ -84,8 +84,12 @@ export function calcReturnAmount(ret) {
     return Math.round(Math.max(num(ret?.qty), 0) * Math.max(num(ret?.unitValue), 0));
 }
 
-/** Totales de toda la recepción: lo facturado, los descuentos y lo que realmente se paga. */
-export function calcTotals(cartItems = [], returnItems = []) {
+/** Totales de toda la recepción: lo facturado, los descuentos y lo que realmente se paga.
+ *
+ *  Las devoluciones solo restan de ESTA factura cuando `returnsHere` es true (destino "esta factura").
+ *  Si van a un saldo a favor o a otra factura, se informan en `returnsElsewhere` pero no cambian
+ *  lo que se paga ahora. `creditApplied` es el saldo a favor que se usa para pagar esta factura. */
+export function calcTotals(cartItems = [], returnItems = [], { returnsHere = true, creditApplied = 0 } = {}) {
     let units = 0, received = 0, missingUnits = 0, gross = 0, missingAmount = 0;
     for (const item of cartItems) {
         const a = calcItemAmounts(item);
@@ -96,14 +100,18 @@ export function calcTotals(cartItems = [], returnItems = []) {
         missingAmount += a.missingAmount;
     }
 
-    let returnsUnits = 0, returnsAmount = 0;
+    let returnsUnits = 0, returnsTotal = 0;
     for (const r of returnItems) {
-        returnsUnits  += Math.max(num(r.qty), 0);
-        returnsAmount += calcReturnAmount(r);
+        returnsUnits += Math.max(num(r.qty), 0);
+        returnsTotal += calcReturnAmount(r);
     }
+    const returnsAmount    = returnsHere ? returnsTotal : 0;
+    const returnsElsewhere = returnsHere ? 0 : returnsTotal;
+    const credit           = Math.max(Math.round(num(creditApplied)), 0);
 
     gross = Math.round(gross);
-    const discount = missingAmount + returnsAmount;
-    return { units, received, missingUnits, gross, missingAmount, returnsUnits, returnsAmount,
+    const discount = missingAmount + returnsAmount + credit;
+    return { units, received, missingUnits, gross, missingAmount, returnsUnits,
+             returnsTotal, returnsAmount, returnsElsewhere, creditApplied: credit,
              discount, payable: gross - discount };
 }

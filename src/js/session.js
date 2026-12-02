@@ -4,7 +4,7 @@
 // Guarda carrito + proveedor + nº de factura en localStorage para que
 // recargar la página no haga perder la recepción a medio hacer.
 import { $, logger } from './utils.js';
-import { cart, returns, currentSupplier, setCurrentSupplier } from './config.js';
+import { cart, returns, returnTarget, resetReturnTarget, currentSupplier, setCurrentSupplier } from './config.js';
 
 const KEY = 'searys_session';
 
@@ -13,6 +13,7 @@ export function saveSession() {
         localStorage.setItem(KEY, JSON.stringify({
             cart,
             returns,
+            returnTarget,
             supplier: currentSupplier,
             invoice:  $('invoiceNumber')?.value || ''
         }));
@@ -36,6 +37,15 @@ export function restoreSession() {
 
         returns.length = 0;
         if (Array.isArray(s.returns)) returns.push(...s.returns.filter(r => !isLegacyTemp(r.productId)));
+
+        resetReturnTarget();
+        if (returns.length > 0) {
+            if (s.returnTarget && s.returnTarget.mode) Object.assign(returnTarget, s.returnTarget);
+            else if (currentSupplier) {
+                // Sesiones guardadas antes de existir el destino: se descontaban de la factura en curso
+                Object.assign(returnTarget, { mode: 'esta', supplierId: currentSupplier.id, supplierName: currentSupplier.name });
+            }
+        }
 
         const invoice = $('invoiceNumber');
         if (invoice) invoice.value = s.invoice || '';
